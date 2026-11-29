@@ -10816,6 +10816,7 @@ app.post("/api/batch-students/create", async (req, res) => {
       paymentMethod,
       transactionId,
       notes,
+      batchSchedule,
     } = req.body;
 
     if (!batchId || !name) {
@@ -10890,6 +10891,7 @@ app.post("/api/batch-students/create", async (req, res) => {
       paymentMethod: paymentMethod || "",
       transactionId: transactionId || "",
       notes: notes || "",
+      batchSchedule: batchSchedule || "",
       admissionDate: admissionDate || new Date().toISOString(),
       status: "Active",
       paidMonths,
@@ -14121,7 +14123,7 @@ app.use((req, res) => {
 });
 
 // =============================================
-// ✅ NOTIFICATIONS API — সব department এর adm দেখবে
+// ✅ NOTIFICATIONS API — সব department এর admin দেখবে
 // =============================================
 
 // ✅ GET all notifications
