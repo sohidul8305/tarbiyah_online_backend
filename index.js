@@ -14458,7 +14458,7 @@ const startServer = async () => {
   try {
     await connectDB();
     // ═══════════════════════════════════════════════════════
-    // ✅ UPDATE STUDENT INFO (Admin Only)
+    // ✅ UPDATE STUDENT INF (Admin Only)
     // ═══════════════════════════════════════════════════════
     app.patch("/api/students/update/:id", async (req, res) => {
       try {
