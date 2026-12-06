@@ -1,7 +1,7 @@
 const Lesson = require("../models/Lesson");
 const Course = require("../models/Course");
 
-// ===================== CREATE LESSON =====================
+// ===================== CREATE LESSON ==================
 exports.createLesson = async (req, res) => {
   try {
     const { title, description, videoUrl, duration, order, isFree } = req.body;
