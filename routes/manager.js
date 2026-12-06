@@ -12,7 +12,6 @@ const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || "Tarbiyah12#$%^G";
 const JWT_SECRET =
   process.env.MANAGER_JWT_SECRET || "tarbiyah-manager-secret-2025";
 
-// ===== token =====
 function signToken(email) {
   const b64 = Buffer.from(
     JSON.stringify({ email, exp: Date.now() + TOKEN_TTL }),
@@ -20,7 +19,6 @@ function signToken(email) {
   const sig = crypto.createHmac("sha256", JWT_SECRET).update(b64).digest("hex");
   return `${b64}.${sig}`;
 }
-
 function verifyToken(token) {
   if (!token) return null;
   const [b64, sig] = token.split(".");
@@ -37,7 +35,6 @@ function verifyToken(token) {
     return null;
   }
 }
-
 function auth(req, res, next) {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : "";
@@ -47,7 +44,6 @@ function auth(req, res, next) {
   next();
 }
 
-// ===== JSON store =====
 function store(name, initial) {
   const file = path.join(DATA_DIR, `manager_${name}.json`);
   if (!fs.existsSync(file) && initial !== undefined) {
@@ -76,10 +72,18 @@ const settingsDb = store("settings", {
   workingDays: 26,
   overtimeRate: 200,
 });
+const appointmentsDb = store("appointments", { items: [] });
+const attendanceDb = store("attendance", { items: [] });
+const leavesDb = store("leaves", { items: [] });
+const performanceDb = store("performance", { items: [] });
+const jobsDb = store("jobs", { items: [] });
+const applicantsDb = store("applicants", { items: [] });
+const trainingsDb = store("trainings", { items: [] });
+const documentsDb = store("documents", { items: [] });
+const announcementsDb = store("announcements", { items: [] });
 
-// ===== helpers =====
-const uid = () =>
-  "id_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+const uid = (p = "id") =>
+  `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const now = () => new Date().toISOString();
 
 const salaryGross = (s) =>
@@ -117,7 +121,6 @@ function readSibling(name, key) {
   }
 }
 
-// Mongo ObjectId (safe)
 function toObjectId(id) {
   try {
     const { ObjectId } = require("mongodb");
@@ -131,9 +134,6 @@ function idFilter(id) {
   return oid ? { _id: oid } : { _id: id };
 }
 
-// ============================================================
-// EXPORT
-// ============================================================
 module.exports = function managerRoutes(getCollection) {
   const router = express.Router();
 
@@ -149,7 +149,6 @@ module.exports = function managerRoutes(getCollection) {
       return res.status(401).json({ message: "Invalid email or password" });
     res.json({ token: signToken(MANAGER_EMAIL), email: MANAGER_EMAIL });
   });
-
   router.get("/auth/me", auth, (req, res) =>
     res.json({ email: req.user.email }),
   );
@@ -168,7 +167,7 @@ module.exports = function managerRoutes(getCollection) {
     const all = profilesDb.read();
     const role = req.params.role;
     if (all[role]) return res.status(400).json({ message: "Already exists" });
-    all[role] = { ...req.body, _id: uid(), createdAt: now() };
+    all[role] = { ...req.body, _id: uid("prof"), createdAt: now() };
     profilesDb.write(all);
     res.json({ profile: all[role] });
   });
@@ -191,7 +190,7 @@ module.exports = function managerRoutes(getCollection) {
   router.get("/staff", auth, (req, res) => res.json(staffDb.read()));
   router.post("/staff", auth, (req, res) => {
     const db = staffDb.read();
-    const item = { ...req.body, _id: uid(), createdAt: now() };
+    const item = { ...req.body, _id: uid("staff"), createdAt: now() };
     db.items.push(item);
     staffDb.write(db);
     res.json({ staff: item });
@@ -227,7 +226,7 @@ module.exports = function managerRoutes(getCollection) {
       if (db.months[month][s._id]) return;
       const gross = salaryGross(s.salary);
       db.months[month][s._id] = {
-        _id: uid(),
+        _id: uid("slip"),
         staffId: s._id,
         month,
         ...s.salary,
@@ -277,8 +276,6 @@ module.exports = function managerRoutes(getCollection) {
     payrollDb.write(db);
     res.json({ ok: true });
   });
-
-  // ---------- HISTORY ----------
   router.get("/history", auth, (req, res) => {
     const db = payrollDb.read();
     const items = [];
@@ -290,8 +287,6 @@ module.exports = function managerRoutes(getCollection) {
     items.sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt));
     res.json({ items });
   });
-
-  // ---------- REPORTS ----------
   router.get("/reports", auth, (req, res) => {
     const year = req.query.year || new Date().getFullYear().toString();
     const db = payrollDb.read();
@@ -315,12 +310,9 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ months });
   });
 
-  // ============================================================
-  // ---------- STUDENTS (Full CRUD) ----------
-  // ============================================================
+  // ---------- STUDENTS ----------
   const getStudentsColl = () =>
     getCollection ? getCollection("batch_students") : null;
-
   router.get("/students", auth, async (req, res) => {
     try {
       const coll = getStudentsColl();
@@ -343,7 +335,6 @@ module.exports = function managerRoutes(getCollection) {
       res.status(500).json({ message: e.message });
     }
   });
-
   router.post("/students", auth, async (req, res) => {
     try {
       const coll = getStudentsColl();
@@ -354,7 +345,6 @@ module.exports = function managerRoutes(getCollection) {
         return res.status(400).json({ message: "Student name is required" });
       if (!body.course || !String(body.course).trim())
         return res.status(400).json({ message: "Course is required" });
-
       const fee = Number(body.courseFee) || 0;
       const sch = Number(body.scholarshipAmount) || 0;
       const paid = Number(body.paidAmount) || 0;
@@ -362,7 +352,6 @@ module.exports = function managerRoutes(getCollection) {
       let payStatus = "Unpaid";
       if (fee > 0 && due === 0 && paid > 0) payStatus = "Paid";
       else if (paid > 0) payStatus = "Partial";
-
       const doc = {
         name: String(body.name).trim(),
         studentId: body.studentId || `S-${Date.now().toString().slice(-6)}`,
@@ -399,14 +388,12 @@ module.exports = function managerRoutes(getCollection) {
         createdAt: new Date(),
         updatedAt: new Date(),
       };
-
       const result = await coll.insertOne(doc);
       res.json({ student: { ...doc, _id: result.insertedId } });
     } catch (e) {
       res.status(500).json({ message: e.message });
     }
   });
-
   router.put("/students/:id", auth, async (req, res) => {
     try {
       const coll = getStudentsColl();
@@ -416,7 +403,6 @@ module.exports = function managerRoutes(getCollection) {
       const body = req.body || {};
       const update = { ...body, updatedAt: new Date() };
       delete update._id;
-
       if (
         body.courseFee !== undefined ||
         body.paidAmount !== undefined ||
@@ -440,17 +426,14 @@ module.exports = function managerRoutes(getCollection) {
                 : "Unpaid";
         }
       }
-
       const result = await coll.updateOne(filter, { $set: update });
       if (result.matchedCount === 0)
         return res.status(404).json({ message: "Student not found" });
-      const updated = await coll.findOne(filter);
-      res.json({ student: updated });
+      res.json({ student: await coll.findOne(filter) });
     } catch (e) {
       res.status(500).json({ message: e.message });
     }
   });
-
   router.delete("/students/:id", auth, async (req, res) => {
     try {
       const coll = getStudentsColl();
@@ -465,9 +448,7 @@ module.exports = function managerRoutes(getCollection) {
     }
   });
 
-  // ============================================================
-  // ---------- TEACHERS (Full CRUD — JSON file) ----------
-  // ============================================================
+  // ---------- TEACHERS ----------
   const TEACHERS_PATH = path.join(DATA_DIR, "..", "teacher_profiles.json");
   function readTeachersFile() {
     try {
@@ -494,7 +475,6 @@ module.exports = function managerRoutes(getCollection) {
     }
     res.json({ items });
   });
-
   router.post("/teachers", auth, (req, res) => {
     try {
       const body = req.body || {};
@@ -504,7 +484,6 @@ module.exports = function managerRoutes(getCollection) {
         .toLowerCase()
         .trim();
       if (!email) return res.status(400).json({ message: "Email is required" });
-
       const data = readTeachersFile();
       if (
         data.profiles.find(
@@ -515,8 +494,7 @@ module.exports = function managerRoutes(getCollection) {
         )
       )
         return res.status(400).json({ message: "Email already exists" });
-
-      const newTeacher = {
+      const t = {
         _id:
           "teacher_" +
           Date.now() +
@@ -549,22 +527,19 @@ module.exports = function managerRoutes(getCollection) {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-
-      data.profiles.push(newTeacher);
+      data.profiles.push(t);
       writeTeachersFile(data);
-      res.json({ teacher: newTeacher });
+      res.json({ teacher: t });
     } catch (e) {
       res.status(500).json({ message: e.message });
     }
   });
-
   router.put("/teachers/:id", auth, (req, res) => {
     try {
       const data = readTeachersFile();
       const idx = data.profiles.findIndex((p) => p._id === req.params.id);
       if (idx < 0)
         return res.status(404).json({ message: "Teacher not found" });
-
       const body = req.body || {};
       if (body.email) {
         const newEmail = String(body.email).toLowerCase().trim();
@@ -588,7 +563,6 @@ module.exports = function managerRoutes(getCollection) {
       res.status(500).json({ message: e.message });
     }
   });
-
   router.delete("/teachers/:id", auth, (req, res) => {
     try {
       const data = readTeachersFile();
@@ -602,119 +576,14 @@ module.exports = function managerRoutes(getCollection) {
       res.status(500).json({ message: e.message });
     }
   });
-  // ============================================================
-  // ---------- APPOINTMENTS ----------
-  // ============================================================
-  const appointmentsDb = store("appointments", { items: [] });
 
-  // PUBLIC (no auth) — public form থেকে submit হয়
-  router.post("/appointments", (req, res) => {
-    try {
-      const b = req.body || {};
-      const firstName = String(b.firstName || "").trim();
-      const lastName = String(b.lastName || "").trim();
-      const phone = String(b.phone || "").trim();
-      const email = String(b.email || "")
-        .trim()
-        .toLowerCase();
-
-      if (!firstName || !phone || !email) {
-        return res.status(400).json({
-          message: "First name, phone and email are required.",
-        });
-      }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return res.status(400).json({ message: "Please enter a valid email." });
-      }
-
-      const db = appointmentsDb.read();
-      if (!db.items) db.items = [];
-
-      const item = {
-        _id: "apt_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-        firstName,
-        lastName,
-        fullName: `${firstName} ${lastName}`.trim(),
-        phone,
-        email,
-        service: b.service || "",
-        subject: b.subject || "",
-        message: b.message || "",
-        status: "Pending", // Pending | Contacted | Scheduled | Completed | Cancelled
-        isRead: false,
-        createdAt: now(),
-        updatedAt: now(),
-      };
-
-      db.items.unshift(item);
-      if (db.items.length > 1000) db.items = db.items.slice(0, 1000);
-      appointmentsDb.write(db);
-
-      console.log("📅 New appointment:", item.fullName, "|", item.email);
-      res.status(201).json({ ok: true, appointment: item });
-    } catch (e) {
-      res.status(500).json({ message: e.message });
-    }
-  });
-
-  // LIST (auth required)
-  router.get("/appointments", auth, (req, res) => {
-    const db = appointmentsDb.read();
-    let items = db.items || [];
-    const status = String(req.query.status || "").trim();
-    if (status && status !== "All") {
-      items = items.filter((a) => a.status === status);
-    }
-    res.json({ items });
-  });
-
-  // UPDATE (status / isRead)
-  router.put("/appointments/:id", auth, (req, res) => {
-    try {
-      const db = appointmentsDb.read();
-      const idx = (db.items || []).findIndex((a) => a._id === req.params.id);
-      if (idx < 0) return res.status(404).json({ message: "Not found" });
-
-      const body = req.body || {};
-      db.items[idx] = {
-        ...db.items[idx],
-        ...body,
-        _id: db.items[idx]._id,
-        updatedAt: now(),
-      };
-      appointmentsDb.write(db);
-      res.json({ appointment: db.items[idx] });
-    } catch (e) {
-      res.status(500).json({ message: e.message });
-    }
-  });
-
-  // DELETE (auth)
-  router.delete("/appointments/:id", auth, (req, res) => {
-    try {
-      const db = appointmentsDb.read();
-      const before = (db.items || []).length;
-      db.items = (db.items || []).filter((a) => a._id !== req.params.id);
-      if (db.items.length === before)
-        return res.status(404).json({ message: "Not found" });
-      appointmentsDb.write(db);
-      res.json({ ok: true });
-    } catch (e) {
-      res.status(500).json({ message: e.message });
-    }
-  });
-
-  // ---------- BATCHES ----------
-  router.get("/batches", auth, (req, res) => {
-    const items = readSibling("batches.json", "batches");
-    res.json({ items });
-  });
-
-  // ---------- NOTIFICATIONS ----------
-  router.get("/notifications", auth, (req, res) => {
-    const items = readSibling("notifications.json", "notifications");
-    res.json({ items });
-  });
+  // ---------- BATCHES / NOTIFICATIONS ----------
+  router.get("/batches", auth, (req, res) =>
+    res.json({ items: readSibling("batches.json", "batches") }),
+  );
+  router.get("/notifications", auth, (req, res) =>
+    res.json({ items: readSibling("notifications.json", "notifications") }),
+  );
 
   // ---------- FINANCE SUMMARY ----------
   router.get("/finance/summary", auth, async (req, res) => {
@@ -729,8 +598,8 @@ module.exports = function managerRoutes(getCollection) {
       const payrollPaid = Object.values(pay)
         .filter((p) => p.status === "paid")
         .reduce((a, p) => a + payrollCalc(p).net, 0);
-      let studentIncome = 0;
-      let studentDue = 0;
+      let studentIncome = 0,
+        studentDue = 0;
       const coll = getCollection ? getCollection("batch_students") : null;
       if (coll) {
         const students = await coll.find({}).toArray();
@@ -753,21 +622,643 @@ module.exports = function managerRoutes(getCollection) {
     }
   });
 
-  // ---------- ATTENDANCE SUMMARY ----------
-  router.get("/attendance/summary", auth, (req, res) => {
+  // ---------- APPOINTMENTS ----------
+  router.post("/appointments", (req, res) => {
     try {
-      const p = path.join(DATA_DIR, "..", "student_attendance.json");
-      const data = JSON.parse(fs.readFileSync(p, "utf8"));
-      const today = new Date().toISOString().slice(0, 10);
-      const todayRecs = (data.attendance || []).filter(
-        (a) => (a.date || "").slice(0, 10) === today,
-      );
-      const present = todayRecs.filter((a) => a.status === "present").length;
-      const absent = todayRecs.filter((a) => a.status === "absent").length;
-      res.json({ today, present, absent, total: todayRecs.length });
-    } catch {
-      res.json({ today: null, present: 0, absent: 0, total: 0 });
+      const b = req.body || {};
+      const firstName = String(b.firstName || "").trim();
+      const lastName = String(b.lastName || "").trim();
+      const phone = String(b.phone || "").trim();
+      const email = String(b.email || "")
+        .trim()
+        .toLowerCase();
+      if (!firstName || !phone || !email)
+        return res
+          .status(400)
+          .json({ message: "First name, phone and email are required." });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        return res.status(400).json({ message: "Please enter a valid email." });
+      const db = appointmentsDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("apt"),
+        firstName,
+        lastName,
+        fullName: `${firstName} ${lastName}`.trim(),
+        phone,
+        email,
+        service: b.service || "",
+        subject: b.subject || "",
+        message: b.message || "",
+        status: "Pending",
+        isRead: false,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      if (db.items.length > 1000) db.items = db.items.slice(0, 1000);
+      appointmentsDb.write(db);
+      res.status(201).json({ ok: true, appointment: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
     }
+  });
+  router.get("/appointments", auth, (req, res) => {
+    const db = appointmentsDb.read();
+    let items = db.items || [];
+    const status = String(req.query.status || "").trim();
+    if (status && status !== "All")
+      items = items.filter((a) => a.status === status);
+    res.json({ items });
+  });
+  router.put("/appointments/:id", auth, (req, res) => {
+    const db = appointmentsDb.read();
+    const idx = (db.items || []).findIndex((a) => a._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    db.items[idx] = {
+      ...db.items[idx],
+      ...req.body,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    appointmentsDb.write(db);
+    res.json({ appointment: db.items[idx] });
+  });
+  router.delete("/appointments/:id", auth, (req, res) => {
+    const db = appointmentsDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((a) => a._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    appointmentsDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ============================================================
+  // ---------- HRM: ATTENDANCE ----------
+  // ============================================================
+  router.get("/attendance/records", auth, (req, res) => {
+    const db = attendanceDb.read();
+    let items = db.items || [];
+    const date = req.query.date;
+    const month = req.query.month;
+    const staffId = req.query.staffId;
+    if (date) items = items.filter((a) => a.date === date);
+    if (month) items = items.filter((a) => (a.date || "").startsWith(month));
+    if (staffId) items = items.filter((a) => a.staffId === staffId);
+    res.json({ items });
+  });
+  router.post("/attendance/records", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.staffId || !b.date)
+        return res.status(400).json({ message: "Staff and date are required" });
+      const db = attendanceDb.read();
+      if (!db.items) db.items = [];
+      const existing = db.items.findIndex(
+        (a) => a.staffId === b.staffId && a.date === b.date,
+      );
+      if (existing >= 0) {
+        db.items[existing] = { ...db.items[existing], ...b, updatedAt: now() };
+        attendanceDb.write(db);
+        return res.json({ record: db.items[existing] });
+      }
+      const item = {
+        _id: uid("att"),
+        staffId: b.staffId,
+        staffName: b.staffName || "",
+        date: b.date,
+        status: b.status || "Present",
+        checkIn: b.checkIn || "",
+        checkOut: b.checkOut || "",
+        notes: b.notes || "",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      attendanceDb.write(db);
+      res.json({ record: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.post("/attendance/bulk", auth, (req, res) => {
+    try {
+      const { date, records } = req.body || {};
+      if (!date || !Array.isArray(records))
+        return res
+          .status(400)
+          .json({ message: "Date and records are required" });
+      const db = attendanceDb.read();
+      if (!db.items) db.items = [];
+      records.forEach((r) => {
+        const idx = db.items.findIndex(
+          (a) => a.staffId === r.staffId && a.date === date,
+        );
+        const item = {
+          _id: idx >= 0 ? db.items[idx]._id : uid("att"),
+          staffId: r.staffId,
+          staffName: r.staffName || "",
+          date,
+          status: r.status || "Present",
+          checkIn: r.checkIn || "",
+          checkOut: r.checkOut || "",
+          notes: r.notes || "",
+          createdAt: idx >= 0 ? db.items[idx].createdAt : now(),
+          updatedAt: now(),
+        };
+        if (idx >= 0) db.items[idx] = item;
+        else db.items.unshift(item);
+      });
+      attendanceDb.write(db);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/attendance/records/:id", auth, (req, res) => {
+    const db = attendanceDb.read();
+    const idx = (db.items || []).findIndex((a) => a._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    db.items[idx] = { ...db.items[idx], ...req.body, updatedAt: now() };
+    attendanceDb.write(db);
+    res.json({ record: db.items[idx] });
+  });
+  router.delete("/attendance/records/:id", auth, (req, res) => {
+    const db = attendanceDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((a) => a._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    attendanceDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: LEAVES ----------
+  router.get("/leaves", auth, (req, res) => {
+    const db = leavesDb.read();
+    let items = db.items || [];
+    const status = req.query.status;
+    if (status && status !== "All")
+      items = items.filter((l) => l.status === status);
+    res.json({ items });
+  });
+  router.post("/leaves", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.staffId || !b.fromDate || !b.toDate)
+        return res
+          .status(400)
+          .json({ message: "Staff, from and to dates required" });
+      const db = leavesDb.read();
+      if (!db.items) db.items = [];
+      const from = new Date(b.fromDate);
+      const to = new Date(b.toDate);
+      const days = Math.max(
+        1,
+        Math.ceil((to - from) / (1000 * 60 * 60 * 24)) + 1,
+      );
+      const item = {
+        _id: uid("leave"),
+        staffId: b.staffId,
+        staffName: b.staffName || "",
+        leaveType: b.leaveType || "Casual",
+        fromDate: b.fromDate,
+        toDate: b.toDate,
+        days,
+        reason: b.reason || "",
+        status: "Pending",
+        approvedBy: "",
+        approvedAt: null,
+        notes: "",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      leavesDb.write(db);
+      res.json({ leave: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/leaves/:id", auth, (req, res) => {
+    const db = leavesDb.read();
+    const idx = (db.items || []).findIndex((l) => l._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    const body = req.body || {};
+    if (body.status && ["Approved", "Rejected"].includes(body.status)) {
+      body.approvedBy = req.user.email;
+      body.approvedAt = now();
+    }
+    db.items[idx] = {
+      ...db.items[idx],
+      ...body,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    leavesDb.write(db);
+    res.json({ leave: db.items[idx] });
+  });
+  router.delete("/leaves/:id", auth, (req, res) => {
+    const db = leavesDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((l) => l._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    leavesDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: PERFORMANCE ----------
+  router.get("/performance", auth, (req, res) => {
+    const db = performanceDb.read();
+    let items = db.items || [];
+    const staffId = req.query.staffId;
+    if (staffId) items = items.filter((p) => p.staffId === staffId);
+    res.json({ items });
+  });
+  router.post("/performance", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.staffId || !b.period)
+        return res.status(400).json({ message: "Staff and period required" });
+      const scores = b.scores || {};
+      const weight = {
+        studentProgress: 30,
+        classQuality: 25,
+        attendance: 20,
+        punctuality: 15,
+        professionalDev: 10,
+      };
+      let totalWeight = 0,
+        weightedSum = 0;
+      Object.keys(weight).forEach((k) => {
+        const w = weight[k];
+        const s = Number(scores[k]) || 0;
+        totalWeight += w;
+        weightedSum += w * s;
+      });
+      const overall =
+        totalWeight > 0
+          ? Math.round((weightedSum / totalWeight) * 100) / 100
+          : 0;
+      const rating =
+        overall >= 90
+          ? "Excellent"
+          : overall >= 75
+            ? "Very Good"
+            : overall >= 60
+              ? "Good"
+              : overall >= 40
+                ? "Fair"
+                : "Poor";
+      const db = performanceDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("perf"),
+        staffId: b.staffId,
+        staffName: b.staffName || "",
+        period: b.period,
+        scores,
+        overall,
+        rating,
+        strengths: b.strengths || "",
+        improvements: b.improvements || "",
+        notes: b.notes || "",
+        reviewedBy: req.user.email,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      performanceDb.write(db);
+      res.json({ review: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/performance/:id", auth, (req, res) => {
+    const db = performanceDb.read();
+    const idx = (db.items || []).findIndex((p) => p._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    const b = req.body || {};
+    const scores = b.scores || db.items[idx].scores || {};
+    const weight = {
+      studentProgress: 30,
+      classQuality: 25,
+      attendance: 20,
+      punctuality: 15,
+      professionalDev: 10,
+    };
+    let totalWeight = 0,
+      weightedSum = 0;
+    Object.keys(weight).forEach((k) => {
+      const w = weight[k];
+      const s = Number(scores[k]) || 0;
+      totalWeight += w;
+      weightedSum += w * s;
+    });
+    const overall =
+      totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 100) / 100 : 0;
+    const rating =
+      overall >= 90
+        ? "Excellent"
+        : overall >= 75
+          ? "Very Good"
+          : overall >= 60
+            ? "Good"
+            : overall >= 40
+              ? "Fair"
+              : "Poor";
+    db.items[idx] = {
+      ...db.items[idx],
+      ...b,
+      scores,
+      overall,
+      rating,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    performanceDb.write(db);
+    res.json({ review: db.items[idx] });
+  });
+  router.delete("/performance/:id", auth, (req, res) => {
+    const db = performanceDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((p) => p._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    performanceDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: JOBS ----------
+  router.get("/jobs", auth, (req, res) => {
+    const db = jobsDb.read();
+    res.json({ items: db.items || [] });
+  });
+  router.post("/jobs", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.title)
+        return res.status(400).json({ message: "Job title required" });
+      const db = jobsDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("job"),
+        title: b.title,
+        department: b.department || "",
+        type: b.type || "Full-time",
+        location: b.location || "",
+        salary: b.salary || "",
+        description: b.description || "",
+        requirements: b.requirements || "",
+        status: b.status || "Open",
+        postedAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      jobsDb.write(db);
+      res.json({ job: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/jobs/:id", auth, (req, res) => {
+    const db = jobsDb.read();
+    const idx = (db.items || []).findIndex((j) => j._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    db.items[idx] = {
+      ...db.items[idx],
+      ...req.body,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    jobsDb.write(db);
+    res.json({ job: db.items[idx] });
+  });
+  router.delete("/jobs/:id", auth, (req, res) => {
+    const db = jobsDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((j) => j._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    jobsDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: APPLICANTS ----------
+  router.get("/applicants", auth, (req, res) => {
+    const db = applicantsDb.read();
+    let items = db.items || [];
+    const jobId = req.query.jobId;
+    const status = req.query.status;
+    if (jobId) items = items.filter((a) => a.jobId === jobId);
+    if (status && status !== "All")
+      items = items.filter((a) => a.status === status);
+    res.json({ items });
+  });
+  router.post("/applicants", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.name || !b.jobId)
+        return res.status(400).json({ message: "Name and job required" });
+      const db = applicantsDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("app"),
+        jobId: b.jobId,
+        jobTitle: b.jobTitle || "",
+        name: b.name,
+        email: b.email || "",
+        phone: b.phone || "",
+        resumeUrl: b.resumeUrl || "",
+        coverLetter: b.coverLetter || "",
+        stage: b.stage || "Applied",
+        status: b.status || "Active",
+        interviewDate: b.interviewDate || "",
+        notes: b.notes || "",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      applicantsDb.write(db);
+      res.json({ applicant: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/applicants/:id", auth, (req, res) => {
+    const db = applicantsDb.read();
+    const idx = (db.items || []).findIndex((a) => a._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    db.items[idx] = {
+      ...db.items[idx],
+      ...req.body,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    applicantsDb.write(db);
+    res.json({ applicant: db.items[idx] });
+  });
+  router.delete("/applicants/:id", auth, (req, res) => {
+    const db = applicantsDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((a) => a._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    applicantsDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: TRAININGS ----------
+  router.get("/trainings", auth, (req, res) => {
+    const db = trainingsDb.read();
+    res.json({ items: db.items || [] });
+  });
+  router.post("/trainings", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.title) return res.status(400).json({ message: "Title required" });
+      const db = trainingsDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("train"),
+        title: b.title,
+        description: b.description || "",
+        trainer: b.trainer || "",
+        date: b.date || "",
+        duration: b.duration || "",
+        location: b.location || "",
+        participants: Array.isArray(b.participants) ? b.participants : [],
+        status: b.status || "Scheduled",
+        notes: b.notes || "",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      trainingsDb.write(db);
+      res.json({ training: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/trainings/:id", auth, (req, res) => {
+    const db = trainingsDb.read();
+    const idx = (db.items || []).findIndex((t) => t._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    db.items[idx] = {
+      ...db.items[idx],
+      ...req.body,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    trainingsDb.write(db);
+    res.json({ training: db.items[idx] });
+  });
+  router.delete("/trainings/:id", auth, (req, res) => {
+    const db = trainingsDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((t) => t._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    trainingsDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: DOCUMENTS ----------
+  router.get("/documents", auth, (req, res) => {
+    const db = documentsDb.read();
+    let items = db.items || [];
+    const staffId = req.query.staffId;
+    if (staffId) items = items.filter((d) => d.staffId === staffId);
+    res.json({ items });
+  });
+  router.post("/documents", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.staffId || !b.title)
+        return res.status(400).json({ message: "Staff and title required" });
+      const db = documentsDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("doc"),
+        staffId: b.staffId,
+        staffName: b.staffName || "",
+        title: b.title,
+        type: b.type || "Other",
+        fileUrl: b.fileUrl || "",
+        notes: b.notes || "",
+        expiryDate: b.expiryDate || "",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      documentsDb.write(db);
+      res.json({ document: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.delete("/documents/:id", auth, (req, res) => {
+    const db = documentsDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((d) => d._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    documentsDb.write(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- HRM: ANNOUNCEMENTS -------
+  router.get("/announcements", auth, (req, res) => {
+    const db = announcementsDb.read();
+    res.json({ items: db.items || [] });
+  });
+  router.post("/announcements", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.title || !b.message)
+        return res.status(400).json({ message: "Title and message required" });
+      const db = announcementsDb.read();
+      if (!db.items) db.items = [];
+      const item = {
+        _id: uid("ann"),
+        title: b.title,
+        message: b.message,
+        priority: b.priority || "Normal",
+        pinned: !!b.pinned,
+        author: req.user.email,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      db.items.unshift(item);
+      announcementsDb.write(db);
+      res.json({ announcement: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/announcements/:id", auth, (req, res) => {
+    const db = announcementsDb.read();
+    const idx = (db.items || []).findIndex((a) => a._id === req.params.id);
+    if (idx < 0) return res.status(404).json({ message: "Not found" });
+    db.items[idx] = {
+      ...db.items[idx],
+      ...req.body,
+      _id: db.items[idx]._id,
+      updatedAt: now(),
+    };
+    announcementsDb.write(db);
+    res.json({ announcement: db.items[idx] });
+  });
+  router.delete("/announcements/:id", auth, (req, res) => {
+    const db = announcementsDb.read();
+    const before = (db.items || []).length;
+    db.items = (db.items || []).filter((a) => a._id !== req.params.id);
+    if (db.items.length === before)
+      return res.status(404).json({ message: "Not found" });
+    announcementsDb.write(db);
+    res.json({ ok: true });
   });
 
   return router;
