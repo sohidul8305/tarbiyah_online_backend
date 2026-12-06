@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
+const managerRoutes = require("./routes/manager");
 require("dotenv").config({ path: require("path").join(__dirname, ".env") });
 // process.env থেকে ঠিকমতো নাম দিয়ে রিড করুন
 const STORE_ID = process.env.SSLCOMMERZ_STORE_ID;
@@ -3166,6 +3167,7 @@ const writeData = (data) => {
 
 // Import Database Connection (MongoDB)
 const { connectDB, getDB, getCollection, closeDB } = require("./config/db");
+app.use("/api/manager", managerRoutes(getCollection));
 
 // ═══════════════════════════════════════════════════════
 // ✅ PATCH — Update Student Info (Admin)
@@ -3426,6 +3428,7 @@ app.get("/api/support/status", async (req, res) => {
         message: "Search type and value are required",
       });
     }
+    const { connectDB, getDB, getCollection, closeDB } = require("./config/db");
 
     // JSON ফাইল থেকে ডাটা পড়া হচ্ছে
     const data = readSupportData();
