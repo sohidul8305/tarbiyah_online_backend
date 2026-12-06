@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "_id": "apt_1796549462291_jyk0pf",
+      "firstName": "Rakibul",
+      "lastName": "hasan",
+      "fullName": "Rakibul hasan",
+      "phone": "01540659004",
+      "email": "rakib@gmail.com",
+      "service": "Admission Preparation",
+      "subject": "Class buji nah ",
+      "message": "Class issue ",
+      "status": "Pending",
+      "isRead": true,
+      "createdAt": "2026-12-06T09:31:02.291Z",
+      "updatedAt": "2026-12-06T09:32:40.275Z"
+    },
+    {
+      "_id": "apt_1796548748328_youupu",
+      "firstName": "Shohidul",
+      "lastName": "Islam",
+      "fullName": "Shohidul Islam",
+      "phone": "+8801200000000",
+      "email": "si616132@gmail.com",
+      "service": "Scholarship Guidance",
+      "subject": "Subject issue",
+      "message": "Schollership issue ",
+      "status": "Pending",
+      "isRead": false,
+      "createdAt": "2026-12-06T09:19:08.329Z",
+      "updatedAt": "2026-12-06T09:19:08.329Z"
+    }
+  ]
+}
