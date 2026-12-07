@@ -1,3 +1,28 @@
 {
-  "months": {}
+  "months": {
+    "2026-12": {
+      "staff_1796620116630_epodbe": {
+        "_id": "slip_1796621869918_hysfkw",
+        "staffId": "staff_1796620116630_epodbe",
+        "month": "2026-12",
+        "basic": 5000,
+        "houseRent": 0,
+        "transport": 0,
+        "medical": 0,
+        "otherAllowance": 0,
+        "bonus": 0,
+        "overtimeHours": 0,
+        "overtimeAmount": 0,
+        "tax": 250,
+        "providentFund": 250,
+        "absentDays": 0,
+        "absentDeduction": 0,
+        "loan": 0,
+        "otherDeduction": 0,
+        "status": "draft",
+        "paidAt": null,
+        "paymentMethod": "Cash"
+      }
+    }
+  }
 }

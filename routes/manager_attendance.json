@@ -1,3 +1,16 @@
 {
-  "items": []
+  "items": [
+    {
+      "_id": "att_1796620130778_0u1n6y",
+      "staffId": "staff_1796620116630_epodbe",
+      "staffName": "Alamin alamed",
+      "date": "2026-12-07",
+      "status": "Present",
+      "checkIn": "",
+      "checkOut": "",
+      "notes": "",
+      "createdAt": "2026-12-07T05:08:50.778Z",
+      "updatedAt": "2026-12-07T05:08:50.778Z"
+    }
+  ]
 }

@@ -1,3 +1,42 @@
 {
-  "items": []
+  "items": [
+    {
+      "type": "Teacher",
+      "name": "Alamin alamed",
+      "designation": "Senior Teacher",
+      "department": "Allimiyah",
+      "phone": "01698725487",
+      "email": "alamin@gmail.com",
+      "joinDate": "2001-02-02",
+      "status": "Active",
+      "fatherName": "Adbdullah ",
+      "dob": "2001-02-03",
+      "nid": "0126586542159",
+      "bloodGroup": "O+",
+      "emergencyContact": "01326598745",
+      "qualification": "Islamic studis ",
+      "experienceYears": 1,
+      "employmentType": "Full-time",
+      "workingHours": "12-8PM ",
+      "notes": "Good teacher ",
+      "salary": {
+        "basic": 5000,
+        "houseRent": 0,
+        "transport": 0,
+        "medical": 0,
+        "otherAllowance": 0
+      },
+      "bank": {
+        "accountName": "Prime Bank ",
+        "accountNumber": "01265879546525",
+        "bankName": "ABDULLAH AL ALAMIN ",
+        "branch": "Tejgoan ",
+        "routingNumber": "01256987458"
+      },
+      "photo": "https://i.ibb.co/b5jT3zbF/Alamin.png",
+      "_id": "staff_1796620116630_epodbe",
+      "createdAt": "2026-12-07T05:08:36.630Z",
+      "updatedAt": "2026-12-07T05:36:59.155Z"
+    }
+  ]
 }

@@ -12,6 +12,7 @@ const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || "Tarbiyah12#$%^G";
 const JWT_SECRET =
   process.env.MANAGER_JWT_SECRET || "tarbiyah-manager-secret-2025";
 
+// ===== token =====
 function signToken(email) {
   const b64 = Buffer.from(
     JSON.stringify({ email, exp: Date.now() + TOKEN_TTL }),
@@ -44,6 +45,7 @@ function auth(req, res, next) {
   next();
 }
 
+// ===== JSON store =====
 function store(name, initial) {
   const file = path.join(DATA_DIR, `manager_${name}.json`);
   if (!fs.existsSync(file) && initial !== undefined) {
@@ -137,7 +139,7 @@ function idFilter(id) {
 module.exports = function managerRoutes(getCollection) {
   const router = express.Router();
 
-  // ---------- AUTH ----------
+  // ============ AUTH ============
   router.post("/auth/login", (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password)
@@ -153,7 +155,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ email: req.user.email }),
   );
 
-  // ---------- SETTINGS ----------
+  // ============ SETTINGS ============
   router.get("/settings", auth, (req, res) => res.json(settingsDb.read()));
   router.put("/settings", auth, (req, res) => {
     const next = { ...settingsDb.read(), ...req.body };
@@ -161,7 +163,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json(next);
   });
 
-  // ---------- PROFILES ----------
+  // ============ PROFILES ============
   router.get("/profile", auth, (req, res) => res.json(profilesDb.read()));
   router.post("/profile/:role", auth, (req, res) => {
     const all = profilesDb.read();
@@ -186,7 +188,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- STAFF ----------
+  // ============ STAFF ============
   router.get("/staff", auth, (req, res) => res.json(staffDb.read()));
   router.post("/staff", auth, (req, res) => {
     const db = staffDb.read();
@@ -210,7 +212,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- PAYROLL ----------
+  // ============ PAYROLL ============
   router.get("/payroll", auth, (req, res) => {
     const db = payrollDb.read();
     res.json({ payroll: db.months[req.query.month] || {} });
@@ -310,7 +312,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ months });
   });
 
-  // ---------- STUDENTS ----------
+  // ============ STUDENTS ============
   const getStudentsColl = () =>
     getCollection ? getCollection("batch_students") : null;
   router.get("/students", auth, async (req, res) => {
@@ -448,7 +450,7 @@ module.exports = function managerRoutes(getCollection) {
     }
   });
 
-  // ---------- TEACHERS ----------
+  // ============ TEACHERS ============
   const TEACHERS_PATH = path.join(DATA_DIR, "..", "teacher_profiles.json");
   function readTeachersFile() {
     try {
@@ -577,7 +579,7 @@ module.exports = function managerRoutes(getCollection) {
     }
   });
 
-  // ---------- BATCHES / NOTIFICATIONS ----------
+  // ============ BATCHES / NOTIFICATIONS ============
   router.get("/batches", auth, (req, res) =>
     res.json({ items: readSibling("batches.json", "batches") }),
   );
@@ -585,7 +587,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ items: readSibling("notifications.json", "notifications") }),
   );
 
-  // ---------- FINANCE SUMMARY ----------
+  // ============ FINANCE ============
   router.get("/finance/summary", auth, async (req, res) => {
     try {
       const month = req.query.month || new Date().toISOString().slice(0, 7);
@@ -622,7 +624,24 @@ module.exports = function managerRoutes(getCollection) {
     }
   });
 
-  // ---------- APPOINTMENTS ----------
+  // ============ ATTENDANCE SUMMARY ============
+  router.get("/attendance/summary", auth, (req, res) => {
+    try {
+      const p = path.join(DATA_DIR, "..", "student_attendance.json");
+      const data = JSON.parse(fs.readFileSync(p, "utf8"));
+      const today = new Date().toISOString().slice(0, 10);
+      const todayRecs = (data.attendance || []).filter(
+        (a) => (a.date || "").slice(0, 10) === today,
+      );
+      const present = todayRecs.filter((a) => a.status === "present").length;
+      const absent = todayRecs.filter((a) => a.status === "absent").length;
+      res.json({ today, present, absent, total: todayRecs.length });
+    } catch {
+      res.json({ today: null, present: 0, absent: 0, total: 0 });
+    }
+  });
+
+  // ============ APPOINTMENTS ============
   router.post("/appointments", (req, res) => {
     try {
       const b = req.body || {};
@@ -694,9 +713,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ============================================================
-  // ---------- HRM: ATTENDANCE ----------
-  // ============================================================
+  // ============ HRM: ATTENDANCE ============
   router.get("/attendance/records", auth, (req, res) => {
     const db = attendanceDb.read();
     let items = db.items || [];
@@ -794,7 +811,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: LEAVES ----------
+  // ============ HRM: LEAVES ============
   router.get("/leaves", auth, (req, res) => {
     const db = leavesDb.read();
     let items = db.items || [];
@@ -869,7 +886,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: PERFORMANCE ----------
+  // ============ HRM: PERFORMANCE ============
   router.get("/performance", auth, (req, res) => {
     const db = performanceDb.read();
     let items = db.items || [];
@@ -991,7 +1008,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: JOBS ----------
+  // ============ HRM: JOBS ============
   router.get("/jobs", auth, (req, res) => {
     const db = jobsDb.read();
     res.json({ items: db.items || [] });
@@ -1046,7 +1063,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: APPLICANTS ----------
+  // ============ HRM: APPLICANTS ============
   router.get("/applicants", auth, (req, res) => {
     const db = applicantsDb.read();
     let items = db.items || [];
@@ -1110,7 +1127,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: TRAININGS ----------
+  // ============ HRM: TRAININGS ============
   router.get("/trainings", auth, (req, res) => {
     const db = trainingsDb.read();
     res.json({ items: db.items || [] });
@@ -1165,7 +1182,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: DOCUMENTS ----------
+  // ============ HRM: DOCUMENTS ============
   router.get("/documents", auth, (req, res) => {
     const db = documentsDb.read();
     let items = db.items || [];
@@ -1209,7 +1226,7 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ---------- HRM: ANNOUNCEMENTS -------
+  // ============ HRM: ANNOUNCEMENTS ============
   router.get("/announcements", auth, (req, res) => {
     const db = announcementsDb.read();
     res.json({ items: db.items || [] });
