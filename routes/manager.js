@@ -190,9 +190,39 @@ module.exports = function managerRoutes(getCollection) {
 
   // ============ STAFF ============
   router.get("/staff", auth, (req, res) => res.json(staffDb.read()));
+  // Next free Employee ID: EMP-0001, EMP-0002, ...
+  const nextEmployeeId = (items) => {
+    const max = items.reduce((m, s) => {
+      const n = parseInt(String(s.employeeId || "").replace(/^EMP-/i, ""), 10);
+      return Number.isFinite(n) && n > m ? n : m;
+    }, 0);
+    return `EMP-${String(max + 1).padStart(4, "0")}`;
+  };
+  const employeeIdTaken = (items, id, exceptId) =>
+    items.some(
+      (s) =>
+        s._id !== exceptId &&
+        String(s.employeeId || "")
+          .trim()
+          .toLowerCase() === String(id).trim().toLowerCase(),
+    );
+
   router.post("/staff", auth, (req, res) => {
     const db = staffDb.read();
-    const item = { ...req.body, _id: uid("staff"), createdAt: now() };
+    const body = req.body || {};
+    if (!body.name || !String(body.name).trim())
+      return res.status(400).json({ message: "Full name is required" });
+    let employeeId = String(body.employeeId || "").trim();
+    if (!employeeId) employeeId = nextEmployeeId(db.items);
+    else if (employeeIdTaken(db.items, employeeId))
+      return res.status(400).json({ message: "Employee ID already exists" });
+    const item = {
+      ...body,
+      employeeId,
+      remarks: body.remarks || "",
+      _id: uid("staff"),
+      createdAt: now(),
+    };
     db.items.push(item);
     staffDb.write(db);
     res.json({ staff: item });
@@ -201,7 +231,16 @@ module.exports = function managerRoutes(getCollection) {
     const db = staffDb.read();
     const idx = db.items.findIndex((s) => s._id === req.params.id);
     if (idx < 0) return res.status(404).json({ message: "Not found" });
-    db.items[idx] = { ...db.items[idx], ...req.body, updatedAt: now() };
+    const body = { ...(req.body || {}) };
+    delete body._id;
+    if (body.employeeId !== undefined) {
+      body.employeeId = String(body.employeeId || "").trim();
+      if (!body.employeeId)
+        body.employeeId = db.items[idx].employeeId || nextEmployeeId(db.items);
+      else if (employeeIdTaken(db.items, body.employeeId, req.params.id))
+        return res.status(400).json({ message: "Employee ID already exists" });
+    }
+    db.items[idx] = { ...db.items[idx], ...body, updatedAt: now() };
     staffDb.write(db);
     res.json({ staff: db.items[idx] });
   });
@@ -373,6 +412,7 @@ module.exports = function managerRoutes(getCollection) {
         paymentMethod: body.paymentMethod || "",
         status: body.status || "Active",
         admissionDate: body.admissionDate || new Date().toISOString(),
+        remarks: body.remarks || "",
         notes: body.notes || "",
         paidMonths:
           paid > 0
@@ -511,6 +551,7 @@ module.exports = function managerRoutes(getCollection) {
         qualification: body.qualification || "",
         bio: body.bio || "",
         address: body.address || "",
+        remarks: body.remarks || "",
         joinDate: body.joinDate || "",
         baseSalary: Number(body.baseSalary) || 0,
         perClassRate: Number(body.perClassRate) || 0,
