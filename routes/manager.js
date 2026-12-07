@@ -12,7 +12,7 @@ const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || "Tarbiyah12#$%^G";
 const JWT_SECRET =
   process.env.MANAGER_JWT_SECRET || "tarbiyah-manager-secret-2025";
 
-// ===== token =====
+// ===== token ====
 function signToken(email) {
   const b64 = Buffer.from(
     JSON.stringify({ email, exp: Date.now() + TOKEN_TTL }),
