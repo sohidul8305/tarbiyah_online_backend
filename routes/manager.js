@@ -45,7 +45,7 @@ function auth(req, res, next) {
   next();
 }
 
-// ===== JSON store =====
+// ===== JSON store ====
 function store(name, initial) {
   const file = path.join(DATA_DIR, `manager_${name}.json`);
   if (!fs.existsSync(file) && initial !== undefined) {
