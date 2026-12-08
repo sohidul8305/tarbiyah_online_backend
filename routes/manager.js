@@ -136,7 +136,7 @@ function idFilter(id) {
   return oid ? { _id: oid } : { _id: id };
 }
 
-module.exports = function managerRoutes(getCollection) {
+module.exports = function managerRoutes(getCollection, getDB) {
   const router = express.Router();
 
   // ============ AUTH ============
@@ -188,8 +188,154 @@ module.exports = function managerRoutes(getCollection) {
     res.json({ ok: true });
   });
 
-  // ============ STAFF ============
-  router.get("/staff", auth, (req, res) => res.json(staffDb.read()));
+  // ============ STAFF (MongoDB collection: "staff_seed") ============
+  // Every field shown in the Staff Directory + Staff form. Missing values get
+  // these defaults so every document in MongoDB has the same shape.
+  const STAFF_DEFAULTS = {
+    employeeId: "",
+    type: "Employee",
+    name: "",
+    designation: "",
+    department: "",
+    phone: "",
+    email: "",
+    joinDate: "",
+    status: "Active",
+    remarks: "",
+    fatherName: "",
+    dob: "",
+    nid: "",
+    bloodGroup: "",
+    emergencyContact: "",
+    qualification: "",
+    experienceYears: 0,
+    employmentType: "Full-time",
+    workingHours: "",
+    notes: "",
+    salary: {
+      basic: 0,
+      houseRent: 0,
+      transport: 0,
+      medical: 0,
+      otherAllowance: 0,
+    },
+    bank: {
+      accountName: "",
+      accountNumber: "",
+      bankName: "",
+      branch: "",
+      routingNumber: "",
+    },
+    photo: "",
+  };
+  const str = (v) => (v === undefined || v === null ? "" : String(v).trim());
+  function normalizeStaff(raw = {}) {
+    const out = { ...STAFF_DEFAULTS, ...raw };
+    [
+      "employeeId",
+      "type",
+      "name",
+      "designation",
+      "department",
+      "phone",
+      "email",
+      "joinDate",
+      "status",
+      "remarks",
+      "fatherName",
+      "dob",
+      "nid",
+      "bloodGroup",
+      "emergencyContact",
+      "qualification",
+      "employmentType",
+      "workingHours",
+      "notes",
+      "photo",
+    ].forEach((k) => (out[k] = str(out[k])));
+    out.status = out.status || "Active";
+    out.experienceYears = Number(out.experienceYears) || 0;
+    out.salary = { ...STAFF_DEFAULTS.salary };
+    Object.keys(out.salary).forEach(
+      (k) => (out.salary[k] = Number(raw.salary?.[k]) || 0),
+    );
+    out.bank = { ...STAFF_DEFAULTS.bank };
+    Object.keys(out.bank).forEach((k) => (out.bank[k] = str(raw.bank?.[k])));
+    delete out._id;
+    return out;
+  }
+
+  // Storage: MongoDB collection "staff_seed".
+  // Documents may have an ObjectId _id (imported via Compass/Atlas/mongoimport)
+  // or a string _id (created from the dashboard) — both are supported.
+  // The API always sends _id to the dashboard as a plain string.
+  const STAFF_COLLECTION = process.env.STAFF_COLLECTION || "staff_seed";
+  let staffReady = false;
+  async function staffColl() {
+    if (!getCollection) return null; // no MongoDB wired → JSON file fallback
+    const coll = getCollection(STAFF_COLLECTION);
+    if (!coll) throw new Error("Database not connected. Please try again.");
+    if (staffReady) return coll;
+    try {
+      await coll.createIndex({ employeeId: 1 });
+      staffReady = true;
+    } catch (e) {
+      console.error("staff collection init failed:", e.message);
+    }
+    return coll;
+  }
+  // Match a staff doc by id whether its _id is an ObjectId or a string
+  function staffIdFilter(id) {
+    const sid = String(id || "");
+    if (/^[a-f0-9]{24}$/i.test(sid)) {
+      const oid = toObjectId(sid);
+      if (oid) return { _id: { $in: [oid, sid] } };
+    }
+    return { _id: sid };
+  }
+  // Always return the full field set (imported docs may miss some fields)
+  const plainStaff = (d) =>
+    d ? { ...normalizeStaff(d), _id: String(d._id) } : d;
+  const staffRepo = {
+    async list() {
+      const c = await staffColl();
+      if (!c) return staffDb.read().items || [];
+      const docs = await c.find({}).sort({ createdAt: 1, _id: 1 }).toArray();
+      return docs.map(plainStaff);
+    },
+    async insertMany(items) {
+      if (!items.length) return;
+      const c = await staffColl();
+      if (c) return c.insertMany(items, { ordered: true });
+      const db = staffDb.read();
+      db.items.push(...items);
+      staffDb.write(db);
+    },
+    async update(id, patch) {
+      const c = await staffColl();
+      if (c) {
+        const f = staffIdFilter(id);
+        const r = await c.updateOne(f, { $set: patch });
+        return r.matchedCount ? plainStaff(await c.findOne(f)) : null;
+      }
+      const db = staffDb.read();
+      const idx = db.items.findIndex((s) => s._id === id);
+      if (idx < 0) return null;
+      db.items[idx] = { ...db.items[idx], ...patch };
+      staffDb.write(db);
+      return db.items[idx];
+    },
+    async remove(id) {
+      const c = await staffColl();
+      if (c) return (await c.deleteOne(staffIdFilter(id))).deletedCount > 0;
+      const db = staffDb.read();
+      const before = db.items.length;
+      db.items = db.items.filter((s) => s._id !== id);
+      staffDb.write(db);
+      return db.items.length < before;
+    },
+  };
+
   // Next free Employee ID: EMP-0001, EMP-0002, ...
   const nextEmployeeId = (items) => {
     const max = items.reduce((m, s) => {
@@ -198,57 +344,152 @@ module.exports = function managerRoutes(getCollection) {
     }, 0);
     return `EMP-${String(max + 1).padStart(4, "0")}`;
   };
+  const idKey = (id) =>
+    String(id || "")
+      .trim()
+      .toLowerCase();
   const employeeIdTaken = (items, id, exceptId) =>
-    items.some(
-      (s) =>
-        s._id !== exceptId &&
-        String(s.employeeId || "")
-          .trim()
-          .toLowerCase() === String(id).trim().toLowerCase(),
-    );
+    items.some((s) => s._id !== exceptId && idKey(s.employeeId) === idKey(id));
 
-  router.post("/staff", auth, (req, res) => {
-    const db = staffDb.read();
-    const body = req.body || {};
-    if (!body.name || !String(body.name).trim())
-      return res.status(400).json({ message: "Full name is required" });
-    let employeeId = String(body.employeeId || "").trim();
-    if (!employeeId) employeeId = nextEmployeeId(db.items);
-    else if (employeeIdTaken(db.items, employeeId))
-      return res.status(400).json({ message: "Employee ID already exists" });
-    const item = {
-      ...body,
-      employeeId,
-      remarks: body.remarks || "",
-      _id: uid("staff"),
-      createdAt: now(),
-    };
-    db.items.push(item);
-    staffDb.write(db);
-    res.json({ staff: item });
-  });
-  router.put("/staff/:id", auth, (req, res) => {
-    const db = staffDb.read();
-    const idx = db.items.findIndex((s) => s._id === req.params.id);
-    if (idx < 0) return res.status(404).json({ message: "Not found" });
-    const body = { ...(req.body || {}) };
-    delete body._id;
-    if (body.employeeId !== undefined) {
-      body.employeeId = String(body.employeeId || "").trim();
-      if (!body.employeeId)
-        body.employeeId = db.items[idx].employeeId || nextEmployeeId(db.items);
-      else if (employeeIdTaken(db.items, body.employeeId, req.params.id))
-        return res.status(400).json({ message: "Employee ID already exists" });
+  // Where the staff list really comes from (shown in the dashboard)
+  async function staffMeta(count) {
+    const meta = { version: 3, source: "json", collection: "", db: "", count };
+    try {
+      const c = await staffColl();
+      if (!c) return meta;
+      meta.source = "mongodb";
+      meta.collection = c.collectionName || STAFF_COLLECTION;
+      meta.db = c.dbName || "";
+      // Other collections whose name contains "staff" (helps find misplaced imports)
+      const db = typeof getDB === "function" ? getDB() : null;
+      if (db) {
+        const cols = await db.listCollections({}, { nameOnly: true }).toArray();
+        meta.otherStaffCollections = await Promise.all(
+          cols
+            .map((x) => x.name)
+            .filter((n) => /staff/i.test(n) && n !== meta.collection)
+            .map(async (n) => ({
+              name: n,
+              count: await db.collection(n).estimatedDocumentCount(),
+            })),
+        );
+      }
+    } catch (e) {
+      meta.error = e.message;
     }
-    db.items[idx] = { ...db.items[idx], ...body, updatedAt: now() };
-    staffDb.write(db);
-    res.json({ staff: db.items[idx] });
+    return meta;
+  }
+
+  // -------- STAFF --------
+  // ============ STAFF ============
+  // ============ STAFF (reads MongoDB staff_seed) ============
+  router.get("/staff", auth, async (req, res) => {
+    try {
+      const items = await staffRepo.list();
+      const meta = await staffMeta(items.length);
+      res.json({ items, meta });
+    } catch (e) {
+      console.error("GET /staff error:", e.message);
+      const db = staffDb.read();
+      res.json({
+        items: db.items || [],
+        meta: { source: "json-fallback", error: e.message },
+      });
+    }
   });
-  router.delete("/staff/:id", auth, (req, res) => {
-    const db = staffDb.read();
-    db.items = db.items.filter((s) => s._id !== req.params.id);
-    staffDb.write(db);
-    res.json({ ok: true });
+
+  router.post("/staff", auth, async (req, res) => {
+    try {
+      const items = await staffRepo.list();
+      const data = normalizeStaff(req.body || {});
+      if (!data.name)
+        return res.status(400).json({ message: "Full name is required" });
+      if (!data.employeeId) data.employeeId = nextEmployeeId(items);
+      else if (employeeIdTaken(items, data.employeeId))
+        return res.status(400).json({ message: "Employee ID already exists" });
+      const item = { ...data, _id: uid("staff"), createdAt: now() };
+      await staffRepo.insertMany([item]);
+      res.json({ staff: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  // Bulk insert. Body: { items: [ ...staff ] } or a plain array.
+  // Safe to run again: rows whose Employee ID already exists are skipped, not overwritten.
+  router.post("/staff/bulk", auth, async (req, res) => {
+    try {
+      const rows = Array.isArray(req.body) ? req.body : req.body?.items;
+      if (!Array.isArray(rows) || !rows.length)
+        return res
+          .status(400)
+          .json({ message: "Send { items: [...] } with at least one staff" });
+      const known = await staffRepo.list(); // existing + accepted rows of this batch
+      const toInsert = [];
+      const skipped = [];
+      const base = Date.now();
+      rows.forEach((raw, i) => {
+        const data = normalizeStaff(raw);
+        if (!data.name)
+          return skipped.push({
+            row: i + 1,
+            employeeId: data.employeeId,
+            name: "",
+            reason: "Name missing",
+          });
+        if (!data.employeeId) data.employeeId = nextEmployeeId(known);
+        else if (employeeIdTaken(known, data.employeeId))
+          return skipped.push({
+            row: i + 1,
+            employeeId: data.employeeId,
+            name: data.name,
+            reason: "Employee ID already exists",
+          });
+        const item = {
+          ...data,
+          _id: uid("staff"),
+          createdAt: new Date(base + i).toISOString(), // keeps file order
+        };
+        toInsert.push(item);
+        known.push(item);
+      });
+      await staffRepo.insertMany(toInsert);
+      res.json({ inserted: toInsert.length, skipped, items: toInsert });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  router.put("/staff/:id", auth, async (req, res) => {
+    try {
+      const items = await staffRepo.list();
+      const current = items.find((s) => s._id === req.params.id);
+      if (!current) return res.status(404).json({ message: "Not found" });
+      const data = normalizeStaff({ ...current, ...(req.body || {}) });
+      if (!data.name)
+        return res.status(400).json({ message: "Full name is required" });
+      if (!data.employeeId)
+        data.employeeId = current.employeeId || nextEmployeeId(items);
+      else if (employeeIdTaken(items, data.employeeId, req.params.id))
+        return res.status(400).json({ message: "Employee ID already exists" });
+      const updated = await staffRepo.update(req.params.id, {
+        ...data,
+        updatedAt: now(),
+      });
+      res.json({ staff: updated });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  router.delete("/staff/:id", auth, async (req, res) => {
+    try {
+      const ok = await staffRepo.remove(req.params.id);
+      if (!ok) return res.status(404).json({ message: "Not found" });
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
   });
 
   // ============ PAYROLL ============
@@ -256,19 +497,27 @@ module.exports = function managerRoutes(getCollection) {
     const db = payrollDb.read();
     res.json({ payroll: db.months[req.query.month] || {} });
   });
-  router.post("/payroll/generate", auth, (req, res) => {
-    const { month } = req.body;
-    const staff = staffDb.read().items;
+  router.post("/payroll/generate", auth, async (req, res) => {
+    const { month } = req.body || {};
+    if (!/^\d{4}-\d{2}$/.test(String(month || "")))
+      return res.status(400).json({ message: "Month (YYYY-MM) is required" });
+    let staff;
+    try {
+      staff = await staffRepo.list();
+    } catch (e) {
+      return res.status(500).json({ message: e.message });
+    }
     const settings = settingsDb.read();
     const db = payrollDb.read();
     if (!db.months[month]) db.months[month] = {};
     staff.forEach((s) => {
       if (s.status !== "Active") return;
-      if (db.months[month][s._id]) return;
+      const sid = String(s._id);
+      if (db.months[month][sid]) return;
       const gross = salaryGross(s.salary);
-      db.months[month][s._id] = {
+      db.months[month][sid] = {
         _id: uid("slip"),
-        staffId: s._id,
+        staffId: sid,
         month,
         ...s.salary,
         bonus: 0,
