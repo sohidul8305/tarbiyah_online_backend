@@ -11,9 +11,9 @@ const STORE_PASSWD = process.env.SSLCOMMERZ_STORE_PASSWD;
 const IS_LIVE = process.env.SSLCOMMERZ_IS_LIVE === "true";
 const SSL_BASE = process.env.SSLCOMMERZ_BASE_URL;
 const FRONTEND_URL = process.env.FRONTEND_URL;
-// =============================================
+// ==========================================
 // ✅ NOTIFICATIONS — JSON File Based (Global Enrollment Alerts)
-// এক department এ enroll → সব admin dashboard এ দেখাবে
+// এক department এ enroll → admin dashboard এ দেখাবে
 // =============================================
 const NOTIFICATIONS_FILE = path.join(__dirname, "notifications.json");
 
