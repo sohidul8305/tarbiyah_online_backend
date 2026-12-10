@@ -47,7 +47,7 @@ function auth(req, res, next) {
   next();
 }
 
-// ===== read manager's JSON stores (read-only) =====
+// ===== read / write manager's JSON stores =====
 function readStore(name, initial) {
   const file = path.join(DATA_DIR, `manager_${name}.json`);
   try {
@@ -55,6 +55,10 @@ function readStore(name, initial) {
   } catch {
     return initial ?? null;
   }
+}
+function writeStore(name, data) {
+  const file = path.join(DATA_DIR, `manager_${name}.json`);
+  fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
 }
 function readSibling(name, key) {
   try {
@@ -110,6 +114,52 @@ module.exports = function chairmanRoutes(getCollection, getDB) {
   router.get("/auth/me", auth, (req, res) =>
     res.json({ email: req.user.email }),
   );
+
+  // ===== PROFILE (chairman can view/create/update/delete own profile) =====
+  router.get("/profile", auth, (req, res) => {
+    const db = readStore("profile", { manager: null, chairman: null });
+    res.json(db || { manager: null, chairman: null });
+  });
+  router.post("/profile/chairman", auth, (req, res) => {
+    try {
+      const db = readStore("profile", { manager: null, chairman: null }) || {};
+      const profile = {
+        ...(req.body || {}),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      db.chairman = profile;
+      writeStore("profile", db);
+      res.json({ profile });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/profile/chairman", auth, (req, res) => {
+    try {
+      const db = readStore("profile", { manager: null, chairman: null }) || {};
+      const profile = {
+        ...(db.chairman || {}),
+        ...(req.body || {}),
+        updatedAt: new Date().toISOString(),
+      };
+      db.chairman = profile;
+      writeStore("profile", db);
+      res.json({ profile });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.delete("/profile/chairman", auth, (req, res) => {
+    try {
+      const db = readStore("profile", { manager: null, chairman: null }) || {};
+      db.chairman = null;
+      writeStore("profile", db);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
 
   // ===== STAFF =====
   router.get("/staff", auth, async (req, res) => {
