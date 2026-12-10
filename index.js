@@ -4,6 +4,7 @@ const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
 const managerRoutes = require("./routes/manager");
+const chairmanRoutes = require("./routes/chairman");
 require("dotenv").config({ path: require("path").join(__dirname, ".env") });
 // process.env থেকে ঠিকমতো নাম দিয়ে রিড করুন
 const STORE_ID = process.env.SSLCOMMERZ_STORE_ID;
@@ -3168,6 +3169,7 @@ const writeData = (data) => {
 // Import Database Connection (MongoDB)
 const { connectDB, getDB, getCollection, closeDB } = require("./config/db");
 app.use("/api/manager", managerRoutes(getCollection));
+app.use("/api/chairman", chairmanRoutes(getCollection, getDB));
 
 // ═══════════════════════════════════════════════════════
 // ✅ PATCH — Update Student Info (Admin)
