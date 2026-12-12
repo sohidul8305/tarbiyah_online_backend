@@ -66,7 +66,7 @@ router.get("/students/all", protect, authorize("admin"), async (req, res) => {
   }
 });
 
-// ===========================================
+// =========================================
 // ✅ APPROVE STUDENT (Admin only)
 // =============================================
 router.put(
