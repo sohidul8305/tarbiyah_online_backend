@@ -9,11 +9,29 @@ const TOKEN_TTL = 7 * 24 * 60 * 60 * 1000;
 
 const CHAIRMAN_EMAIL =
   process.env.CHAIRMAN_EMAIL || "Tarbiyahchairman@gmail.com";
-const CHAIRMAN_PASSWORD =
-  process.env.CHAIRMAN_PASSWORD || "TarbiyahChairman12#$";
+const CHAIRMAN_PASSWORD_HASH = (
+  process.env.CHAIRMAN_PASSWORD_HASH || ""
+).toLowerCase();
 const JWT_SECRET =
   process.env.CHAIRMAN_JWT_SECRET || "tarbiyah-chairman-secret-2025";
 
+// ===== password hashing helpers =====
+function sha256(str) {
+  return crypto
+    .createHash("sha256")
+    .update(String(str ?? ""))
+    .digest("hex");
+}
+function safeEqualHex(a, b) {
+  const A = Buffer.from(String(a || "").toLowerCase(), "utf8");
+  const B = Buffer.from(String(b || "").toLowerCase(), "utf8");
+  if (!A.length || A.length !== B.length) return false;
+  try {
+    return crypto.timingSafeEqual(A, B);
+  } catch {
+    return false;
+  }
+}
 // ===== token =====
 function signToken(email) {
   const b64 = Buffer.from(
@@ -104,11 +122,15 @@ module.exports = function chairmanRoutes(getCollection, getDB) {
     const { email, password } = req.body || {};
     if (!email || !password)
       return res.status(400).json({ message: "Email and password required" });
-    if (
-      email.trim().toLowerCase() !== CHAIRMAN_EMAIL.toLowerCase() ||
-      password !== CHAIRMAN_PASSWORD
-    )
+
+    const emailOk = email.trim().toLowerCase() === CHAIRMAN_EMAIL.toLowerCase();
+    const passOk =
+      !!CHAIRMAN_PASSWORD_HASH &&
+      safeEqualHex(sha256(password), CHAIRMAN_PASSWORD_HASH);
+
+    if (!emailOk || !passOk)
       return res.status(401).json({ message: "Invalid email or password" });
+
     res.json({ token: signToken(CHAIRMAN_EMAIL), email: CHAIRMAN_EMAIL });
   });
   router.get("/auth/me", auth, (req, res) =>

@@ -8,10 +8,32 @@ const DATA_DIR = __dirname;
 const TOKEN_TTL = 7 * 24 * 60 * 60 * 1000;
 
 const MANAGER_EMAIL = process.env.MANAGER_EMAIL || "Tarbiyahmanager@gmail.com";
-const MANAGER_PASSWORD = process.env.MANAGER_PASSWORD || "Tarbiyah12#$%^G";
+const MANAGER_PASSWORD_HASH = (
+  process.env.MANAGER_PASSWORD_HASH || ""
+).toLowerCase();
 const JWT_SECRET =
   process.env.MANAGER_JWT_SECRET || "tarbiyah-manager-secret-2025";
+// chairman.js er same secret: chairman o manager API use korte parbe
+const CHAIRMAN_JWT_SECRET =
+  process.env.CHAIRMAN_JWT_SECRET || "tarbiyah-chairman-secret-2025";
 
+// ===== password hashing helpers =====
+function sha256(str) {
+  return crypto
+    .createHash("sha256")
+    .update(String(str ?? ""))
+    .digest("hex");
+}
+function safeEqualHex(a, b) {
+  const A = Buffer.from(String(a || "").toLowerCase(), "utf8");
+  const B = Buffer.from(String(b || "").toLowerCase(), "utf8");
+  if (!A.length || A.length !== B.length) return false;
+  try {
+    return crypto.timingSafeEqual(A, B);
+  } catch {
+    return false;
+  }
+}
 // ===== token ====
 function signToken(email) {
   const b64 = Buffer.from(
@@ -20,15 +42,18 @@ function signToken(email) {
   const sig = crypto.createHmac("sha256", JWT_SECRET).update(b64).digest("hex");
   return `${b64}.${sig}`;
 }
+
 function verifyToken(token) {
   if (!token) return null;
   const [b64, sig] = token.split(".");
   if (!b64 || !sig) return null;
-  const expected = crypto
-    .createHmac("sha256", JWT_SECRET)
-    .update(b64)
-    .digest("hex");
-  if (sig !== expected) return null;
+  const valid = [JWT_SECRET, CHAIRMAN_JWT_SECRET].some((secret) =>
+    safeEqualHex(
+      sig,
+      crypto.createHmac("sha256", secret).update(b64).digest("hex"),
+    ),
+  );
+  if (!valid) return null;
   try {
     const p = JSON.parse(Buffer.from(b64, "base64").toString());
     return p.exp > Date.now() ? p : null;
@@ -139,16 +164,25 @@ function idFilter(id) {
 module.exports = function managerRoutes(getCollection, getDB) {
   const router = express.Router();
 
+  // Server e notun file cholche kina check: browser e /api/manager/version khulun
+  router.get("/version", (req, res) =>
+    res.json({ version: "chairman-access-1" }),
+  );
+
   // ============ AUTH ============
   router.post("/auth/login", (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password)
       return res.status(400).json({ message: "Email and password required" });
-    if (
-      email.trim().toLowerCase() !== MANAGER_EMAIL.toLowerCase() ||
-      password !== MANAGER_PASSWORD
-    )
+
+    const emailOk = email.trim().toLowerCase() === MANAGER_EMAIL.toLowerCase();
+    const passOk =
+      !!MANAGER_PASSWORD_HASH &&
+      safeEqualHex(sha256(password), MANAGER_PASSWORD_HASH);
+
+    if (!emailOk || !passOk)
       return res.status(401).json({ message: "Invalid email or password" });
+
     res.json({ token: signToken(MANAGER_EMAIL), email: MANAGER_EMAIL });
   });
   router.get("/auth/me", auth, (req, res) =>
@@ -870,9 +904,75 @@ module.exports = function managerRoutes(getCollection, getDB) {
   });
 
   // ============ BATCHES / NOTIFICATIONS ============
+  const BATCHES_PATH = path.join(DATA_DIR, "..", "batches.json");
+  // File nosto thakle error dey, jate purono data overwrite na hoy
+  function readBatchesFile() {
+    if (!fs.existsSync(BATCHES_PATH)) return { batches: [] };
+    const data = JSON.parse(fs.readFileSync(BATCHES_PATH, "utf8"));
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      throw new Error("Unexpected batches.json format");
+    if (!data.batches) data.batches = [];
+    return data;
+  }
+  function writeBatchesFile(data) {
+    fs.writeFileSync(BATCHES_PATH, JSON.stringify(data, null, 2));
+  }
+  const batchKey = (b) => String(b._id || b.id);
+
   router.get("/batches", auth, (req, res) =>
-    res.json({ items: readSibling("batches.json", "batches") }),
+    res.json({
+      items: readSibling("batches.json", "batches").map((b) => ({
+        ...b,
+        _id: b._id || b.id,
+      })),
+    }),
   );
+  router.post("/batches", auth, (req, res) => {
+    try {
+      const b = req.body || {};
+      if (!b.name || !b.course)
+        return res.status(400).json({ message: "Name and course required" });
+      const data = readBatchesFile();
+      const id = uid("batch");
+      const item = { ...b, _id: id, id, createdAt: now(), updatedAt: now() };
+      data.batches.push(item);
+      writeBatchesFile(data);
+      res.json({ batch: item });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.put("/batches/:id", auth, (req, res) => {
+    try {
+      const data = readBatchesFile();
+      const idx = data.batches.findIndex((b) => batchKey(b) === req.params.id);
+      if (idx < 0) return res.status(404).json({ message: "Batch not found" });
+      const old = data.batches[idx];
+      const next = { ...old, ...(req.body || {}), updatedAt: now() };
+      // id bodlano jabe na
+      if (old._id !== undefined) next._id = old._id;
+      else delete next._id;
+      if (old.id !== undefined) next.id = old.id;
+      data.batches[idx] = next;
+      writeBatchesFile(data);
+      res.json({ batch: { ...next, _id: next._id || next.id } });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+  router.delete("/batches/:id", auth, (req, res) => {
+    try {
+      const data = readBatchesFile();
+      const before = data.batches.length;
+      data.batches = data.batches.filter((b) => batchKey(b) !== req.params.id);
+      if (data.batches.length === before)
+        return res.status(404).json({ message: "Batch not found" });
+      writeBatchesFile(data);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
   router.get("/notifications", auth, (req, res) =>
     res.json({ items: readSibling("notifications.json", "notifications") }),
   );
