@@ -88,7 +88,7 @@ function readSibling(name, key) {
   }
 }
 
-// ===== salary math (same as manager.js) =====
+// ===== salary math (same as manager.js) ===s
 const salaryGross = (s) =>
   Number(s?.basic || 0) +
   Number(s?.houseRent || 0) +
