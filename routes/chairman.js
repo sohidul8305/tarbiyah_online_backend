@@ -117,7 +117,7 @@ const payrollCalc = (p) => {
 module.exports = function chairmanRoutes(getCollection, getDB) {
   const router = express.Router();
 
-  // ===== AUTH =====
+  // ===== AUTH ====
   router.post("/auth/login", (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password)
