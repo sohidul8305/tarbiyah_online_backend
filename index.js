@@ -14462,7 +14462,7 @@ app.use(errorHandler);
 const startServer = async () => {
   try {
     await connectDB();
-    // ═══════════════════════════════════════════════════════
+    // ═══════════════════════════════════════════════
     // ✅ UPDATE STUDENT INF (Admin Only)
     // ═══════════════════════════════════════════════════════
     app.patch("/api/students/update/:id", async (req, res) => {
