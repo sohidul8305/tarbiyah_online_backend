@@ -14593,7 +14593,7 @@ const startServer = async () => {
     process.exit(1);
   }
 };
-// ✅ DEBUG  (server start এর সময় দেখ যাব)
+// ✅ DEBUG  (server start এর সময় দেখ)
 console.log("════════════════════════════════════════");
 console.log("🔑 ENV Load Check:");
 console.log("   __dirname:", __dirname);
