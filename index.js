@@ -14455,7 +14455,7 @@ app.get("/api/debug/batches-with-students", async (req, res) => {
   }
 });
 
-// ✅ ERROR HANDLER
+// ✅ ERROR
 app.use(errorHandler);
 app.use(errorHandler);
 // ✅ SERVER START FUNCTION
