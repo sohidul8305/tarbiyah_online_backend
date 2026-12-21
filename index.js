@@ -257,13 +257,19 @@ app.post("/api/complaints", (req, res) => {
       role,
       name,
       studentId,
+      employeeId,
       department,
       rating,
       message,
       anonymous,
     } = req.body || {};
 
-    if (!role || !department || !message || !String(message).trim()) {
+    if (
+      !role ||
+      (role !== "employee" && !department) ||
+      !message ||
+      !String(message).trim()
+    ) {
       return res
         .status(400)
         .json({ message: "role, department and message are required" });
@@ -278,7 +284,8 @@ app.post("/api/complaints", (req, res) => {
       role,
       name: anonymous ? "" : String(name || "").trim(),
       studentId: anonymous ? "" : String(studentId || "").trim(),
-      department,
+      employeeId: anonymous ? "" : String(employeeId || "").trim(),
+      department: department || "",
       rating: Number(rating) || 0,
       message: String(message).trim(),
       anonymous: !!anonymous,
@@ -325,7 +332,8 @@ app.get("/api/manager/complaints", (req, res) => {
         (c) =>
           (c.message || "").toLowerCase().includes(needle) ||
           (c.name || "").toLowerCase().includes(needle) ||
-          (c.studentId || "").toLowerCase().includes(needle),
+          (c.studentId || "").toLowerCase().includes(needle) ||
+          (c.employeeId || "").toLowerCase().includes(needle),
       );
     }
 
@@ -14838,13 +14846,19 @@ const startServer = async () => {
           role,
           name,
           studentId,
+          employeeId,
           department,
           rating,
           message,
           anonymous,
         } = req.body || {};
 
-        if (!role || !department || !message || !String(message).trim()) {
+        if (
+          !role ||
+          (role !== "employee" && !department) ||
+          !message ||
+          !String(message).trim()
+        ) {
           return res
             .status(400)
             .json({ message: "role, department and message are required" });
@@ -14860,7 +14874,8 @@ const startServer = async () => {
           role,
           name: anonymous ? "" : String(name || "").trim(),
           studentId: anonymous ? "" : String(studentId || "").trim(),
-          department,
+          employeeId: anonymous ? "" : String(employeeId || "").trim(),
+          department: department || "",
           rating: Number(rating) || 0,
           message: String(message).trim(),
           anonymous: !!anonymous,
@@ -14906,7 +14921,8 @@ const startServer = async () => {
             (c) =>
               (c.message || "").toLowerCase().includes(needle) ||
               (c.name || "").toLowerCase().includes(needle) ||
-              (c.studentId || "").toLowerCase().includes(needle),
+              (c.studentId || "").toLowerCase().includes(needle) ||
+              (c.employeeId || "").toLowerCase().includes(needle),
           );
         }
 
