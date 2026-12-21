@@ -1,11 +1,33 @@
 // backend/index.js
+// backend/index.js
+require("dotenv").config({ path: require("path").join(__dirname, ".env") }); // ✅ একদম প্রথম লাইন
+
+console.log("MANAGER_EMAIL =", process.env.MANAGER_EMAIL);
+console.log(
+  "MANAGER_PASSWORD_HASH length =",
+  (process.env.MANAGER_PASSWORD_HASH || "").length,
+);
+console.log(
+  "CHAIRMAN_PASSWORD_HASH length =",
+  (process.env.CHAIRMAN_PASSWORD_HASH || "").length,
+);
+
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
-const managerRoutes = require("./routes/manager");
-const chairmanRoutes = require("./routes/chairman");
-require("dotenv").config({ path: require("path").join(__dirname, ".env") });
+const managerRoutes = require("./routes/manager"); // ← এখন env রেডি, ঠিক আছে
+const chairmanRoutes = require("./routes/chairman"); // ← এখন env রেডি, ঠিক আছে
+// index.js এ dotenv.config() এর ঠিক পরে
+console.log("MANAGER_EMAIL =", process.env.MANAGER_EMAIL);
+console.log(
+  "MANAGER_PASSWORD_HASH length =",
+  (process.env.MANAGER_PASSWORD_HASH || "").length,
+);
+console.log(
+  "CHAIRMAN_PASSWORD_HASH length =",
+  (process.env.CHAIRMAN_PASSWORD_HASH || "").length,
+);
 // process.env থেকে ঠিকমতো নাম দিয়ে রিড করুন
 const STORE_ID = process.env.SSLCOMMERZ_STORE_ID;
 const STORE_PASSWD = process.env.SSLCOMMERZ_STORE_PASSWD;
