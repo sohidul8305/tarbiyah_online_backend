@@ -6,7 +6,27 @@ const crypto = require("crypto");
 
 const DATA_DIR = __dirname;
 const TOKEN_TTL = 7 * 24 * 60 * 60 * 1000;
+const APPOINTMENTS_FILE = path.join(__dirname, "..", "appointments.json");
 
+if (!fs.existsSync(APPOINTMENTS_FILE)) {
+  fs.writeFileSync(
+    APPOINTMENTS_FILE,
+    JSON.stringify({ appointments: [] }, null, 2),
+  );
+  console.log("✅ appointments.json created");
+}
+
+function readAppointments() {
+  try {
+    return JSON.parse(fs.readFileSync(APPOINTMENTS_FILE, "utf8"));
+  } catch {
+    return { appointments: [] };
+  }
+}
+
+function writeAppointments(data) {
+  fs.writeFileSync(APPOINTMENTS_FILE, JSON.stringify(data, null, 2));
+}
 const MANAGER_EMAIL = process.env.MANAGER_EMAIL || "Tarbiyahmanager@gmail.com";
 const MANAGER_PASSWORD_HASH = (
   process.env.MANAGER_PASSWORD_HASH || ""
@@ -99,7 +119,6 @@ const settingsDb = store("settings", {
   workingDays: 26,
   overtimeRate: 200,
 });
-const appointmentsDb = store("appointments", { items: [] });
 const attendanceDb = store("attendance", { items: [] });
 const leavesDb = store("leaves", { items: [] });
 const performanceDb = store("performance", { items: [] });
@@ -195,6 +214,164 @@ module.exports = function managerRoutes(getCollection, getDB) {
     const next = { ...settingsDb.read(), ...req.body };
     settingsDb.write(next);
     res.json(next);
+  });
+
+  // ═══════════════════════════════════════════════════════
+  // ✅ APPOINTMENT / CONSULTANCY ROUTES
+  // ═══════════════════════════════════════════════════════
+
+  // ---------- PUBLIC: ফর্ম সাবমিট ----------
+  router.post("/appointments", (req, res) => {
+    try {
+      console.log("📥 POST /api/manager/appointments");
+
+      const { firstName, lastName, phone, email, service, subject, message } =
+        req.body || {};
+
+      // ✅ Validation
+      if (!firstName || !phone || !email) {
+        return res
+          .status(400)
+          .json({ message: "firstName, phone এবং email আবশ্যক!" });
+      }
+
+      const data = readAppointments();
+
+      const doc = {
+        _id: "apt_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+        firstName: String(firstName).trim(),
+        lastName: String(lastName || "").trim(),
+        phone: String(phone).trim(),
+        email: String(email).trim(),
+        service: service || "",
+        subject: subject || "",
+        message: message || "",
+        // ✅ Manager dashboard tracking fields
+        status: "new", // new | contacted | completed | cancelled
+        managerNotes: "",
+        // ⏰ IMPORTANT — কে কখন পূরণ করল
+        submittedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        ipAddress: req.ip || "",
+        userAgent: req.headers["user-agent"] || "",
+      };
+
+      data.appointments.unshift(doc); // newest first
+      writeAppointments(data);
+
+      console.log("✅ Appointment saved:", doc._id, "| Time:", doc.submittedAt);
+
+      res.status(201).json({
+        message: "Appointment request submitted successfully",
+        appointment: doc,
+      });
+    } catch (err) {
+      console.error("❌ appointment submit error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ---------- MANAGER: সব appointment লিস্ট ----------
+  router.get("/appointments", auth, (req, res) => {
+    try {
+      const { status, service, q } = req.query;
+      const data = readAppointments();
+      let list = data.appointments || [];
+
+      if (status && status !== "All")
+        list = list.filter((a) => a.status === status);
+
+      if (service && service !== "All")
+        list = list.filter((a) => a.service === service);
+
+      if (q && String(q).trim()) {
+        const needle = String(q).trim().toLowerCase();
+        list = list.filter(
+          (a) =>
+            (a.firstName || "").toLowerCase().includes(needle) ||
+            (a.lastName || "").toLowerCase().includes(needle) ||
+            (a.phone || "").toLowerCase().includes(needle) ||
+            (a.email || "").toLowerCase().includes(needle) ||
+            (a.subject || "").toLowerCase().includes(needle),
+        );
+      }
+
+      // newest first
+      list.sort(
+        (a, b) =>
+          new Date(b.submittedAt || b.createdAt) -
+          new Date(a.submittedAt || a.createdAt),
+      );
+
+      res.json({
+        appointments: list,
+        total: list.length,
+        newCount: list.filter((a) => a.status === "new").length,
+      });
+    } catch (err) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ---------- MANAGER: একটা appointment-এর ডিটেইল ----------
+  router.get("/appointments/:id", auth, (req, res) => {
+    try {
+      const data = readAppointments();
+      const item = (data.appointments || []).find(
+        (a) => a._id === req.params.id,
+      );
+      if (!item) return res.status(404).json({ message: "Not found" });
+      res.json({ appointment: item });
+    } catch (err) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ---------- MANAGER: status/notes আপডেট ----------
+  router.patch("/appointments/:id", auth, (req, res) => {
+    try {
+      const { status, managerNotes } = req.body || {};
+      const data = readAppointments();
+      const idx = (data.appointments || []).findIndex(
+        (a) => a._id === req.params.id,
+      );
+      if (idx === -1) return res.status(404).json({ message: "Not found" });
+
+      const item = data.appointments[idx];
+      if (status) {
+        if (!["new", "contacted", "completed", "cancelled"].includes(status))
+          return res.status(400).json({ message: "Invalid status" });
+        item.status = status;
+      }
+      if (managerNotes !== undefined) item.managerNotes = managerNotes;
+      item.updatedAt = new Date().toISOString();
+
+      data.appointments[idx] = item;
+      writeAppointments(data);
+
+      res.json({ appointment: item });
+    } catch (err) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ---------- MANAGER: ডিলিট ----------
+  router.delete("/appointments/:id", auth, (req, res) => {
+    try {
+      const data = readAppointments();
+      const before = (data.appointments || []).length;
+      data.appointments = (data.appointments || []).filter(
+        (a) => a._id !== req.params.id,
+      );
+      if (data.appointments.length === before)
+        return res.status(404).json({ message: "Not found" });
+
+      writeAppointments(data);
+      res.json({ message: "Deleted" });
+    } catch (err) {
+      res.status(500).json({ message: err.message });
+    }
   });
 
   // ============ PROFILES ============
@@ -1029,78 +1206,6 @@ module.exports = function managerRoutes(getCollection, getDB) {
     } catch {
       res.json({ today: null, present: 0, absent: 0, total: 0 });
     }
-  });
-
-  // ============ APPOINTMENTS ============
-  router.post("/appointments", (req, res) => {
-    try {
-      const b = req.body || {};
-      const firstName = String(b.firstName || "").trim();
-      const lastName = String(b.lastName || "").trim();
-      const phone = String(b.phone || "").trim();
-      const email = String(b.email || "")
-        .trim()
-        .toLowerCase();
-      if (!firstName || !phone || !email)
-        return res
-          .status(400)
-          .json({ message: "First name, phone and email are required." });
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-        return res.status(400).json({ message: "Please enter a valid email." });
-      const db = appointmentsDb.read();
-      if (!db.items) db.items = [];
-      const item = {
-        _id: uid("apt"),
-        firstName,
-        lastName,
-        fullName: `${firstName} ${lastName}`.trim(),
-        phone,
-        email,
-        service: b.service || "",
-        subject: b.subject || "",
-        message: b.message || "",
-        status: "Pending",
-        isRead: false,
-        createdAt: now(),
-        updatedAt: now(),
-      };
-      db.items.unshift(item);
-      if (db.items.length > 1000) db.items = db.items.slice(0, 1000);
-      appointmentsDb.write(db);
-      res.status(201).json({ ok: true, appointment: item });
-    } catch (e) {
-      res.status(500).json({ message: e.message });
-    }
-  });
-  router.get("/appointments", auth, (req, res) => {
-    const db = appointmentsDb.read();
-    let items = db.items || [];
-    const status = String(req.query.status || "").trim();
-    if (status && status !== "All")
-      items = items.filter((a) => a.status === status);
-    res.json({ items });
-  });
-  router.put("/appointments/:id", auth, (req, res) => {
-    const db = appointmentsDb.read();
-    const idx = (db.items || []).findIndex((a) => a._id === req.params.id);
-    if (idx < 0) return res.status(404).json({ message: "Not found" });
-    db.items[idx] = {
-      ...db.items[idx],
-      ...req.body,
-      _id: db.items[idx]._id,
-      updatedAt: now(),
-    };
-    appointmentsDb.write(db);
-    res.json({ appointment: db.items[idx] });
-  });
-  router.delete("/appointments/:id", auth, (req, res) => {
-    const db = appointmentsDb.read();
-    const before = (db.items || []).length;
-    db.items = (db.items || []).filter((a) => a._id !== req.params.id);
-    if (db.items.length === before)
-      return res.status(404).json({ message: "Not found" });
-    appointmentsDb.write(db);
-    res.json({ ok: true });
   });
 
   // ============ HRM: ATTENDANCE ============
