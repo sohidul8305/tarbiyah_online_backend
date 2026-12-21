@@ -216,6 +216,191 @@ app.use(
   }),
 );
 
+app.use(
+  cors({
+    origin: "*",
+    credentials: true,
+  }),
+);
+
+// ═══════════════════════════════════════════════════════════
+// ✅ COMPLAINT / FEEDBACK MODULE (JSON File Based)
+// ═══════════════════════════════════════════════════════════
+const COMPLAINTS_FILE = path.join(__dirname, "complaints.json");
+
+if (!fs.existsSync(COMPLAINTS_FILE)) {
+  fs.writeFileSync(
+    COMPLAINTS_FILE,
+    JSON.stringify({ complaints: [] }, null, 2),
+  );
+  console.log("✅ complaints.json created");
+}
+
+function readComplaints() {
+  try {
+    return JSON.parse(fs.readFileSync(COMPLAINTS_FILE, "utf8"));
+  } catch {
+    return { complaints: [] };
+  }
+}
+
+function writeComplaints(data) {
+  fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(data, null, 2));
+}
+
+// ---------- PUBLIC: কমপ্লেইন সাবমিট ----------
+app.post("/api/complaints", (req, res) => {
+  try {
+    console.log("📥 POST /api/complaints");
+    const {
+      type,
+      role,
+      name,
+      studentId,
+      department,
+      rating,
+      message,
+      anonymous,
+    } = req.body || {};
+
+    if (!role || !department || !message || !String(message).trim()) {
+      return res
+        .status(400)
+        .json({ message: "role, department and message are required" });
+    }
+
+    const data = readComplaints();
+    if (!data.complaints) data.complaints = [];
+
+    const doc = {
+      _id: "cmp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+      type: type || "obijog",
+      role,
+      name: anonymous ? "" : String(name || "").trim(),
+      studentId: anonymous ? "" : String(studentId || "").trim(),
+      department,
+      rating: Number(rating) || 0,
+      message: String(message).trim(),
+      anonymous: !!anonymous,
+      status: "new",
+      managerNotes: "",
+      resolvedAt: null,
+      submittedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      ipAddress: req.ip || "",
+      userAgent: req.headers["user-agent"] || "",
+    };
+
+    data.complaints.unshift(doc);
+    writeComplaints(data);
+
+    console.log("✅ Complaint saved:", doc._id);
+    res.status(201).json({
+      message: "Submitted successfully",
+      id: doc._id,
+      submittedAt: doc.submittedAt,
+    });
+  } catch (err) {
+    console.error("❌ complaint submit error:", err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ---------- MANAGER: সব কমপ্লেইন লিস্ট ----------
+app.get("/api/manager/complaints", (req, res) => {
+  try {
+    const { status, type, department, q } = req.query;
+    const data = readComplaints();
+    let list = data.complaints || [];
+
+    if (status && status !== "All")
+      list = list.filter((c) => c.status === status);
+    if (type && type !== "All") list = list.filter((c) => c.type === type);
+    if (department && department !== "All")
+      list = list.filter((c) => c.department === department);
+    if (q && String(q).trim()) {
+      const needle = String(q).trim().toLowerCase();
+      list = list.filter(
+        (c) =>
+          (c.message || "").toLowerCase().includes(needle) ||
+          (c.name || "").toLowerCase().includes(needle) ||
+          (c.studentId || "").toLowerCase().includes(needle),
+      );
+    }
+
+    list.sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+    res.json({ complaints: list, total: list.length });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ---------- MANAGER: স্ট্যাটস ----------
+app.get("/api/manager/complaints/stats", (req, res) => {
+  try {
+    const data = readComplaints();
+    const list = data.complaints || [];
+    const stats = {
+      total: list.length,
+      new: 0,
+      in_review: 0,
+      resolved: 0,
+      archived: 0,
+    };
+    list.forEach((c) => {
+      if (stats[c.status] !== undefined) stats[c.status]++;
+    });
+    res.json(stats);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ---------- MANAGER: আপডেট ----------
+app.patch("/api/manager/complaints/:id", (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, managerNotes } = req.body || {};
+    const data = readComplaints();
+    const idx = (data.complaints || []).findIndex((c) => c._id === id);
+    if (idx === -1) return res.status(404).json({ message: "Not found" });
+
+    const item = data.complaints[idx];
+    if (status) item.status = status;
+    if (managerNotes !== undefined) item.managerNotes = managerNotes;
+    if (status === "resolved") item.resolvedAt = new Date().toISOString();
+    if (status === "new") item.resolvedAt = null;
+    item.updatedAt = new Date().toISOString();
+
+    data.complaints[idx] = item;
+    writeComplaints(data);
+    res.json({ complaint: item });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ---------- MANAGER: ডিলিট ----------
+app.delete("/api/manager/complaints/:id", (req, res) => {
+  try {
+    const { id } = req.params;
+    const data = readComplaints();
+    const before = (data.complaints || []).length;
+    data.complaints = (data.complaints || []).filter((c) => c._id !== id);
+    if (data.complaints.length === before)
+      return res.status(404).json({ message: "Not found" });
+
+    writeComplaints(data);
+    res.json({ message: "Deleted" });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+// ═══════════════════════════════════════════════════════════
+// ✅ COMPLAINT MODULE END
+// ═══════════════════════════════════════════════════════════
+
 // =============================================
 // ✅ DEPARTMENT → KEYWORDS
 // =============================================
