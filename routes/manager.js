@@ -1677,7 +1677,7 @@ module.exports = function managerRoutes(getCollection, getDB) {
     res.json({ ok: true });
   });
 
-  // =========== HRM: DOCUMENTS ======
+  // ========== HRM: DOCUMENTS ======
   router.get("/documents", auth, (req, res) => {
     const db = documentsDb.read();
     let items = db.items || [];
