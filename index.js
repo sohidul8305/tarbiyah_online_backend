@@ -3390,6 +3390,7 @@ const writeData = (data) => {
 const { connectDB, getDB, getCollection, closeDB } = require("./config/db");
 app.use("/api/manager", managerRoutes(getCollection));
 app.use("/api/chairman", chairmanRoutes(getCollection, getDB));
+app.use("/api/employee", require("./routes/employee")(getCollection));
 
 // ═══════════════════════════════════════════════════════
 // ✅ PATCH — Update Student Info (Admin)
@@ -14339,14 +14340,6 @@ app.get("/api/debug/students-details", async (req, res) => {
   }
 });
 
-// ❌ এই 404 হ্যান্ডলারটি সবার শেষে থাকতে হবে
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    message: `Route not found: ${req.method} ${req.url}`,
-  });
-});
-
 // =============================================
 // ✅ NOTIFICATIONS API — সব department এর admin দেখবে
 // =============================================
@@ -15045,7 +15038,6 @@ process.on("SIGTERM", async () => {
   console.log("✅ Server closed");
   process.exit(0);
 });
-startServer();
 
 // ✅ GRACEFUL SHUTDOWN
 process.on("SIGINT", async () => {
@@ -15061,10 +15053,6 @@ process.on("SIGTERM", async () => {
   console.log("✅ Server closed");
   process.exit(0);
 });
-
-startServer();
-
-startServer();
 
 // ✅ GRACEFUL SHUTDO
 // ==========================================
