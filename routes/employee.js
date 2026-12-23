@@ -12,6 +12,24 @@ module.exports = (getCollection) => {
     designation: e.designation,
   });
 
+  router.get("/health", async (req, res) => {
+    const result = {
+      secret: Boolean(process.env.EMPLOYEE_JWT_SECRET),
+      db: false,
+      account: false,
+      hash: false,
+    };
+    try {
+      const doc = await getCollection("employees").findOne({});
+      result.db = true;
+      result.account = Boolean(doc);
+      result.hash = Boolean(doc?.passwordHash);
+    } catch (err) {
+      result.error = err.name;
+    }
+    res.json(result);
+  });
+
   router.post("/login", async (req, res) => {
     try {
       const email = String(req.body?.email || "")
