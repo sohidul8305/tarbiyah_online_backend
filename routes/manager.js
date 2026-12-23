@@ -37,7 +37,7 @@ const JWT_SECRET =
 const CHAIRMAN_JWT_SECRET =
   process.env.CHAIRMAN_JWT_SECRET || "tarbiyah-chairman-secret-2025";
 
-// ===== password hashing helpers =====
+// ===== password hashing helpers ====
 function sha256(str) {
   return crypto
     .createHash("sha256")
