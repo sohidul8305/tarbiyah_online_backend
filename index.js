@@ -18,6 +18,9 @@ const path = require("path");
 const fs = require("fs");
 const managerRoutes = require("./routes/manager"); // ← এখন env রেডি, ঠিক আছে
 const chairmanRoutes = require("./routes/chairman"); // ← এখন env রেডি, ঠিক আছে
+const employeeRoutes = require("./routes/employee"); // ✅ শুধু require, app.use না
+
+// index.js এর যেখানে বাকি routes mount করা আছে:
 // index.js এ dotenv.config() এর ঠিক পরে
 console.log("MANAGER_EMAIL =", process.env.MANAGER_EMAIL);
 console.log(
@@ -3390,7 +3393,7 @@ const writeData = (data) => {
 const { connectDB, getDB, getCollection, closeDB } = require("./config/db");
 app.use("/api/manager", managerRoutes(getCollection));
 app.use("/api/chairman", chairmanRoutes(getCollection, getDB));
-app.use("/api/employee", require("./routes/employee")(getCollection));
+app.use("/api/employee", employeeRoutes(getCollection)); // 👈 এখানে বসান
 
 // ═══════════════════════════════════════════════════════
 // ✅ PATCH — Update Student Info (Admin)
