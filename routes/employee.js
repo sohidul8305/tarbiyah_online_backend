@@ -1,11 +1,168 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const multer = require("multer");
+const nodemailer = require("nodemailer");
 const { ObjectId } = require("mongodb");
 
-module.exports = (getCollection) => {
+/*
+  server ফাইলে:
+  app.use("/api/employee", require("./routes/employee")(getCollection, adminAuth));
+  adminAuth = আপনার অ্যাডমিন যাচাই করার middleware। না দিলে admin route চালু হবে না।
+*/
+
+const f = (type, extra = {}) => ({ type, ...extra });
+const req_ = { required: true };
+
+// personal = নির্দিষ্ট employee এর, create/remove = employee কী করতে পারবে
+const RESOURCES = {
+  notices: {
+    fields: { title: f("text", req_), body: f("long", req_) },
+    notify: "নতুন নোটিশ",
+  },
+  holidays: { fields: { date: f("date", req_), title: f("text", req_) } },
+  tasks: {
+    personal: true,
+    notify: "টাস্ক আপডেট",
+    fields: {
+      title: f("text", req_),
+      details: f("long"),
+      dueDate: f("date"),
+      status: f("select", { options: ["Pending", "In Progress", "Done"] }),
+    },
+    employeeUpdate: ["status"],
+  },
+  payslips: {
+    personal: true,
+    notify: "নতুন পে-স্লিপ",
+    fields: {
+      month: f("month", req_),
+      basic: f("number", req_),
+      bonus: f("number"),
+      deduction: f("number"),
+      note: f("text"),
+    },
+  },
+  reviews: {
+    personal: true,
+    notify: "নতুন পারফরম্যান্স রিভিউ",
+    fields: {
+      period: f("text", req_),
+      rating: f("select", { options: ["1", "2", "3", "4", "5"] }),
+      feedback: f("long"),
+      goals: f("long"),
+    },
+  },
+  schedules: {
+    personal: true,
+    notify: "ক্লাস শিডিউল আপডেট",
+    fields: {
+      day: f("select", {
+        options: ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"],
+      }),
+      time: f("time", req_),
+      className: f("text", req_),
+      link: f("url"),
+    },
+  },
+  reports: {
+    personal: true,
+    create: true,
+    remove: true,
+    fields: { date: f("date", req_), work: f("long", req_) },
+  },
+  requests: {
+    personal: true,
+    create: true,
+    removePending: true,
+    notify: "আপনার অনুরোধের আপডেট",
+    fields: {
+      kind: f("select", { options: ["Advance Salary", "Expense"] }),
+      amount: f("number", req_),
+      reason: f("long", req_),
+    },
+    adminFields: {
+      status: f("select", { options: ["Pending", "Approved", "Rejected"] }),
+      reply: f("text"),
+    },
+  },
+  corrections: {
+    personal: true,
+    create: true,
+    removePending: true,
+    notify: "হাজিরা সংশোধনের আপডেট",
+    fields: {
+      date: f("date", req_),
+      checkIn: f("time", req_),
+      checkOut: f("time"),
+      reason: f("long", req_),
+    },
+    adminFields: {
+      status: f("select", { options: ["Pending", "Approved", "Rejected"] }),
+      reply: f("text"),
+    },
+  },
+  messages: {
+    personal: true,
+    create: true,
+    notify: "অ্যাডমিন উত্তর দিয়েছেন",
+    fields: { subject: f("text", req_), body: f("long", req_) },
+    adminFields: { reply: f("long") },
+  },
+};
+
+const PATTERNS = {
+  date: /^\d{4}-\d{2}-\d{2}$/,
+  month: /^\d{4}-\d{2}$/,
+  time: /^([01]\d|2[0-3]):[0-5]\d$/,
+  url: /^https?:\/\/\S+$/i,
+};
+
+function clean(fields, body, partial) {
+  const out = {};
+  for (const [key, rule] of Object.entries(fields)) {
+    if (body[key] === undefined) {
+      if (partial) continue;
+      if (rule.required) throw new Error("সব দরকারি ঘর পূরণ করুন");
+      out[key] = rule.options
+        ? rule.options[0]
+        : rule.type === "number"
+          ? 0
+          : "";
+      continue;
+    }
+    let v = String(body[key]).trim().slice(0, 3000);
+    if (!v && rule.required) throw new Error("সব দরকারি ঘর পূরণ করুন");
+    if (rule.options && !rule.options.includes(v))
+      throw new Error(`${key} সঠিক নয়`);
+    if (v && PATTERNS[rule.type] && !PATTERNS[rule.type].test(v))
+      throw new Error(`${key} সঠিক নয়`);
+    if (rule.type === "number") {
+      v = Number(v || 0);
+      if (!Number.isFinite(v) || v < 0) throw new Error(`${key} সঠিক নয়`);
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
+module.exports = (getCollection, adminAuth) => {
   const router = express.Router();
   const secret = () => process.env.EMPLOYEE_JWT_SECRET;
+
+  // true = employee নিজেই ID, designation, department, join date, salary বদলাতে পারবে
+  // false = শুধু অ্যাডমিন পারবে
+  const ALLOW_OFFICE_FIELD_EDIT = true;
+
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024 },
+    fileFilter: (req, file, cb) =>
+      cb(null, /^image\/(jpeg|png|webp)$/.test(file.mimetype)),
+  }).single("image");
 
   // ---------- BD time (UTC+6) ----------
   const BD_OFFSET = 6 * 60 * 60 * 1000;
@@ -18,7 +175,6 @@ module.exports = (getCollection) => {
     const h12 = h % 12 || 12;
     return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${ampm}`;
   };
-
   const publicData = (e) => ({
     _id: String(e._id),
     name: e.name,
@@ -31,6 +187,10 @@ module.exports = (getCollection) => {
     status: e.status || "Active",
     salary: e.salary || 0,
     profileImage: e.profileImage || "",
+    address: e.address || "",
+    emergencyContact: e.emergencyContact || "",
+    bloodGroup: e.bloodGroup || "",
+    canEditOffice: ALLOW_OFFICE_FIELD_EDIT,
   });
 
   const auth = async (req, res, next) => {
@@ -47,6 +207,333 @@ module.exports = (getCollection) => {
       return res.status(401).json({ message: "আবার লগইন করুন" });
     }
   };
+
+  // ================== LEAVE — EDIT (only pending) ==================
+  router.put("/leave/:id", auth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!ObjectId.isValid(id))
+        return res.status(400).json({ message: "ভুল আইডি" });
+
+      const coll = getCollection("employee_leaves");
+      const leave = await coll.findOne({
+        _id: new ObjectId(id),
+        employeeDbId: req.employeeDbId,
+      });
+      if (!leave) return res.status(404).json({ message: "পাওয়া যায়নি" });
+      if (leave.status !== "Pending")
+        return res
+          .status(400)
+          .json({ message: "শুধু Pending আবেদন এডিট করা যায়" });
+
+      const { type, fromDate, toDate, reason } = req.body || {};
+      if (!type || !fromDate || !toDate || !reason)
+        return res.status(400).json({ message: "সব ফিল্ড পূরণ করুন" });
+
+      const from = new Date(fromDate);
+      const to = new Date(toDate);
+      if (isNaN(from) || isNaN(to) || to < from)
+        return res.status(400).json({ message: "তারিখ সঠিকভাবে দিন" });
+
+      const days = Math.round((to - from) / 86400000) + 1;
+
+      await coll.updateOne(
+        { _id: leave._id },
+        {
+          $set: {
+            type: String(type).trim(),
+            fromDate,
+            toDate,
+            days,
+            reason: String(reason).trim(),
+            updatedAt: new Date(),
+          },
+        },
+      );
+      const updated = await coll.findOne({ _id: leave._id });
+      res.json({ success: true, leave: updated });
+    } catch (err) {
+      console.error("Leave edit error:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  });
+
+  // ================== PROFILE — UPDATE ==================
+  router.put("/profile", auth, async (req, res) => {
+    try {
+      let oid;
+      try {
+        oid = new ObjectId(req.employeeDbId);
+      } catch {
+        return res.status(401).json({ message: "আবার লগইন করুন" });
+      }
+      const coll = getCollection("employees");
+      const employee = await coll.findOne({ _id: oid });
+      if (!employee)
+        return res.status(401).json({ message: "অ্যাকাউন্ট পাওয়া যায়নি" });
+
+      const body = req.body || {};
+      const { name } = body;
+      const updates = { updatedAt: new Date() };
+
+      if (name !== undefined) {
+        if (String(name).trim().length < 2)
+          return res.status(400).json({ message: "নাম কমপক্ষে ২ অক্ষরের হবে" });
+        updates.name = String(name).trim();
+      }
+
+      const textFields = ["phone", "address", "emergencyContact", "bloodGroup"];
+      if (ALLOW_OFFICE_FIELD_EDIT)
+        textFields.push("designation", "department", "joinDate");
+      textFields.forEach((key) => {
+        if (body[key] !== undefined) updates[key] = String(body[key]).trim();
+      });
+
+      if (ALLOW_OFFICE_FIELD_EDIT) {
+        if (body.employeeId !== undefined) {
+          const employeeId = String(body.employeeId).trim();
+          if (
+            employeeId &&
+            employeeId !== employee.employeeId &&
+            (await coll.findOne({ employeeId, _id: { $ne: oid } }))
+          )
+            return res
+              .status(400)
+              .json({ message: "এই Employee ID অন্য কেউ ব্যবহার করছে" });
+          updates.employeeId = employeeId;
+        }
+        if (body.salary !== undefined) {
+          const salary = Number(body.salary);
+          if (!Number.isFinite(salary) || salary < 0)
+            return res.status(400).json({ message: "Salary সঠিকভাবে দিন" });
+          updates.salary = salary;
+        }
+      }
+
+      // email বদলালে বর্তমান পাসওয়ার্ড লাগবে (এটাই login ও reset এর ঠিকানা)
+      if (body.email !== undefined) {
+        const email = String(body.email).trim().toLowerCase();
+        if (email !== employee.email) {
+          if (!EMAIL_RE.test(email))
+            return res.status(400).json({ message: "ইমেইল সঠিক নয়" });
+          const ok = await bcrypt.compare(
+            String(body.currentPassword || ""),
+            employee.passwordHash,
+          );
+          if (!ok)
+            return res.status(400).json({ message: "বর্তমান পাসওয়ার্ড ভুল" });
+          if (await coll.findOne({ email, _id: { $ne: oid } }))
+            return res
+              .status(400)
+              .json({ message: "এই ইমেইল অন্য অ্যাকাউন্টে আছে" });
+          updates.email = email;
+        }
+      }
+
+      await coll.updateOne({ _id: oid }, { $set: updates });
+      const updated = await coll.findOne({ _id: oid });
+      res.json({ success: true, employee: publicData(updated) });
+    } catch (err) {
+      console.error("Profile update error:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  });
+
+  // ================== PROFILE — CHANGE PASSWORD ==================
+  router.post("/profile/change-password", auth, async (req, res) => {
+    try {
+      const { currentPassword, newPassword } = req.body || {};
+      if (!currentPassword || !newPassword)
+        return res.status(400).json({ message: "সব ফিল্ড পূরণ করুন" });
+      if (String(newPassword).length < 6)
+        return res
+          .status(400)
+          .json({ message: "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে" });
+
+      let oid;
+      try {
+        oid = new ObjectId(req.employeeDbId);
+      } catch {
+        return res.status(401).json({ message: "আবার লগইন করুন" });
+      }
+      const coll = getCollection("employees");
+      const employee = await coll.findOne({ _id: oid });
+      if (!employee)
+        return res.status(401).json({ message: "অ্যাকাউন্ট পাওয়া যায়নি" });
+
+      const ok = await bcrypt.compare(
+        String(currentPassword),
+        employee.passwordHash,
+      );
+      if (!ok)
+        return res.status(400).json({ message: "বর্তমান পাসওয়ার্ড ভুল" });
+
+      const passwordHash = await bcrypt.hash(String(newPassword), 10);
+      await coll.updateOne(
+        { _id: oid },
+        { $set: { passwordHash, updatedAt: new Date() } },
+      );
+      res.json({ success: true, message: "পাসওয়ার্ড পরিবর্তন হয়েছে" });
+    } catch (err) {
+      console.error("Password change error:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  });
+
+  // ================== PROFILE — IMAGE (imgbb) ==================
+  router.post("/profile/image", auth, (req, res) => {
+    upload(req, res, async (uploadErr) => {
+      try {
+        if (uploadErr)
+          return res
+            .status(400)
+            .json({ message: "ছবি সর্বোচ্চ 2MB হতে পারবে" });
+        if (!req.file)
+          return res.status(400).json({ message: "JPG, PNG বা WEBP ছবি দিন" });
+        const key = process.env.IMGBB_API_KEY;
+        if (!key)
+          return res.status(503).json({ message: "IMGBB_API_KEY সেট করা নেই" });
+
+        const imgRes = await fetch(
+          `https://api.imgbb.com/1/upload?key=${encodeURIComponent(key)}`,
+          {
+            method: "POST",
+            body: new URLSearchParams({
+              image: req.file.buffer.toString("base64"),
+            }),
+          },
+        );
+        const data = await imgRes.json();
+        if (!imgRes.ok || !data.success)
+          return res.status(502).json({ message: "ছবি আপলোড হয়নি" });
+
+        const profileImage = data.data.display_url || data.data.url;
+        await getCollection("employees").updateOne(
+          { _id: new ObjectId(req.employeeDbId) },
+          { $set: { profileImage, updatedAt: new Date() } },
+        );
+        res.json({ success: true, profileImage });
+      } catch (err) {
+        console.error("Image upload error:", err.message);
+        res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+      }
+    });
+  });
+
+  // ================== FORGOT PASSWORD (email OTP) ==================
+  const OTP_MINUTES = 10;
+  const MAX_ATTEMPTS = 5; // প্রতি কোডে
+  const MAX_CODES_PER_HOUR = 5;
+
+  router.post("/forgot-password", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "")
+        .trim()
+        .toLowerCase();
+      if (!EMAIL_RE.test(email))
+        return res.status(400).json({ message: "ইমেইল সঠিক নয়" });
+
+      const { SMTP_USER, SMTP_PASS } = process.env;
+      if (!SMTP_USER || !SMTP_PASS)
+        return res.status(503).json({ message: "ইমেইল সার্ভিস সেট করা নেই" });
+
+      // ইমেইল থাকুক বা না থাকুক, একই উত্তর
+      const reply = {
+        success: true,
+        message: "অ্যাকাউন্ট থাকলে ইমেইলে কোড পাঠানো হয়েছে",
+      };
+      const coll = getCollection("employees");
+      const employee = await coll.findOne({ email });
+      if (!employee) return res.json(reply);
+
+      const now = Date.now();
+      const sends = (employee.resetSends || []).filter(
+        (t) => now - t < 3600000,
+      );
+      const last = sends[sends.length - 1];
+      if (sends.length >= MAX_CODES_PER_HOUR || (last && now - last < 60000))
+        return res.json(reply);
+
+      const otp = String(crypto.randomInt(100000, 1000000));
+      await coll.updateOne(
+        { _id: employee._id },
+        {
+          $set: {
+            resetHash: await bcrypt.hash(otp, 10),
+            resetExpires: new Date(now + OTP_MINUTES * 60000),
+            resetAttempts: 0,
+            resetSends: [...sends, now],
+          },
+        },
+      );
+
+      try {
+        const mailer = nodemailer.createTransport({
+          host: process.env.SMTP_HOST || "smtp.gmail.com",
+          port: Number(process.env.SMTP_PORT) || 465,
+          secure: (Number(process.env.SMTP_PORT) || 465) === 465,
+          auth: { user: SMTP_USER, pass: SMTP_PASS },
+        });
+        await mailer.sendMail({
+          from: `"Tarbiyah Online" <${SMTP_USER}>`,
+          to: email,
+          subject: "পাসওয়ার্ড রিসেট কোড",
+          text: `আপনার কোড: ${otp}\n\nকোডটি ${OTP_MINUTES} মিনিট পর্যন্ত চলবে। আপনি অনুরোধ না করলে এই ইমেইল উপেক্ষা করুন।`,
+        });
+      } catch (mailErr) {
+        console.error("Reset mail error:", mailErr.message);
+      }
+      res.json(reply);
+    } catch (err) {
+      console.error("Forgot password error:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  });
+
+  router.post("/reset-password", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "")
+        .trim()
+        .toLowerCase();
+      const otp = String(req.body?.otp || "").trim();
+      const newPassword = String(req.body?.newPassword || "");
+      if (newPassword.length < 6)
+        return res
+          .status(400)
+          .json({ message: "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে" });
+
+      const bad = () =>
+        res.status(400).json({ message: "কোড ভুল বা মেয়াদ শেষ" });
+      const coll = getCollection("employees");
+      const employee = await coll.findOne({ email });
+      if (!employee?.resetHash || new Date(employee.resetExpires) < new Date())
+        return bad();
+
+      // আগে attempt গুনি, যাতে একসাথে অনেক request দিয়ে guess করা না যায়
+      const counted = await coll.updateOne(
+        { _id: employee._id, resetAttempts: { $lt: MAX_ATTEMPTS } },
+        { $inc: { resetAttempts: 1 } },
+      );
+      if (!counted.modifiedCount) return bad();
+      if (!(await bcrypt.compare(otp, employee.resetHash))) return bad();
+
+      const done = await coll.updateOne(
+        { _id: employee._id, resetHash: employee.resetHash },
+        {
+          $set: {
+            passwordHash: await bcrypt.hash(newPassword, 10),
+            updatedAt: new Date(),
+          },
+          $unset: { resetHash: "", resetExpires: "", resetAttempts: "" },
+        },
+      );
+      if (!done.modifiedCount) return bad();
+      res.json({ success: true, message: "পাসওয়ার্ড পরিবর্তন হয়েছে" });
+    } catch (err) {
+      console.error("Reset password error:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  });
 
   // ================== HEALTH ==================
   router.get("/health", async (req, res) => {
@@ -126,8 +613,22 @@ module.exports = (getCollection) => {
     }
   });
 
+  // OFFICE_IPS="1.2.3.4,5.6.7.8" দিলে শুধু ওই network থেকে check-in/out হবে
+  const officeOnly = (req, res, next) => {
+    const allowed = (process.env.OFFICE_IPS || "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const ip = String(req.ip || "").replace(/^::ffff:/, "");
+    if (allowed.length && !allowed.includes(ip))
+      return res
+        .status(403)
+        .json({ message: "অফিস নেটওয়ার্ক থেকে Check-in/out করুন" });
+    next();
+  };
+
   // ================== ATTENDANCE — CHECK-IN ==================
-  router.post("/attendance/check-in", auth, async (req, res) => {
+  router.post("/attendance/check-in", auth, officeOnly, async (req, res) => {
     try {
       const coll = getCollection("employee_attendance");
       const date = todayBd();
@@ -179,7 +680,7 @@ module.exports = (getCollection) => {
   });
 
   // ================== ATTENDANCE — CHECK-OUT ==================
-  router.post("/attendance/check-out", auth, async (req, res) => {
+  router.post("/attendance/check-out", auth, officeOnly, async (req, res) => {
     try {
       const coll = getCollection("employee_attendance");
       const date = todayBd();
@@ -374,19 +875,403 @@ module.exports = (getCollection) => {
     }
   });
 
-  // ================== TEMPORARY DEBUG (সব route list করে) ==================
-  router.get("/debug/routes", (req, res) => {
-    const routes = [];
-    router.stack.forEach((layer) => {
-      if (layer.route) {
-        const methods = Object.keys(layer.route.methods)
-          .filter((m) => layer.route.methods[m])
-          .map((m) => m.toUpperCase());
-        routes.push({ path: "/api/employee" + layer.route.path, methods });
-      }
-    });
-    res.json({ mounted: true, totalRoutes: routes.length, routes });
-  });
+  // ================== EXTRA FEATURES ==================
+  const col = (name) => getCollection(`employee_${name}`);
+  const employees = () => getCollection("employees");
 
+  const wrap = (fn) => async (req, res) => {
+    try {
+      await fn(req, res);
+    } catch (err) {
+      console.error("Employee extra:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  };
+  const fail = (res, message, code = 400) => res.status(code).json({ message });
+  const resource = (req, res) => {
+    const r =
+      Object.hasOwn(RESOURCES, req.params.res) && RESOURCES[req.params.res];
+    if (!r) fail(res, "পাওয়া যায়নি", 404);
+    return r;
+  };
+  const oid = (id) => (ObjectId.isValid(id) ? new ObjectId(id) : null);
+
+  const notify = (employeeDbId, text) =>
+    col("notifications").insertOne({
+      employeeDbId,
+      text,
+      read: false,
+      createdAt: new Date(),
+    });
+  const notifyAll = async (text) => {
+    const all = await employees()
+      .find({ status: { $ne: "Inactive" } })
+      .toArray();
+    await Promise.all(all.map((e) => notify(String(e._id), text)));
+  };
+
+  // ---------------- EMPLOYEE ----------------
+  router.get(
+    "/x/:res",
+    auth,
+    wrap(async (req, res) => {
+      const r = resource(req, res);
+      if (!r) return;
+      const filter = r.personal ? { employeeDbId: req.employeeDbId } : {};
+      const items = await col(req.params.res)
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .limit(200)
+        .toArray();
+      res.json({ items });
+    }),
+  );
+
+  router.post(
+    "/x/:res",
+    auth,
+    wrap(async (req, res) => {
+      const r = resource(req, res);
+      if (!r) return;
+      if (!r.create) return fail(res, "অনুমতি নেই", 403);
+      let data;
+      try {
+        data = clean(r.fields, req.body || {});
+      } catch (e) {
+        return fail(res, e.message);
+      }
+      const me = await employees().findOne({ _id: oid(req.employeeDbId) });
+      if (!me) return fail(res, "অ্যাকাউন্ট পাওয়া যায়নি", 401);
+      await col(req.params.res).insertOne({
+        ...data,
+        ...(r.adminFields?.status && { status: "Pending" }),
+        employeeDbId: req.employeeDbId,
+        name: me.name,
+        createdAt: new Date(),
+      });
+      res.status(201).json({ success: true });
+    }),
+  );
+
+  router.patch(
+    "/x/:res/:id",
+    auth,
+    wrap(async (req, res) => {
+      const r = resource(req, res);
+      if (!r) return;
+      const _id = oid(req.params.id);
+      if (!r.employeeUpdate || !_id) return fail(res, "অনুমতি নেই", 403);
+      const allowed = Object.fromEntries(
+        r.employeeUpdate.map((k) => [k, r.fields[k]]),
+      );
+      let data;
+      try {
+        data = clean(allowed, req.body || {}, true);
+      } catch (e) {
+        return fail(res, e.message);
+      }
+      const result = await col(req.params.res).updateOne(
+        { _id, employeeDbId: req.employeeDbId },
+        { $set: { ...data, updatedAt: new Date() } },
+      );
+      if (!result.matchedCount) return fail(res, "পাওয়া যায়নি", 404);
+      res.json({ success: true });
+    }),
+  );
+
+  router.delete(
+    "/x/:res/:id",
+    auth,
+    wrap(async (req, res) => {
+      const r = resource(req, res);
+      if (!r) return;
+      const _id = oid(req.params.id);
+      if (!(r.remove || r.removePending) || !_id)
+        return fail(res, "অনুমতি নেই", 403);
+      const result = await col(req.params.res).deleteOne({
+        _id,
+        employeeDbId: req.employeeDbId,
+        ...(r.removePending && { status: "Pending" }),
+      });
+      if (!result.deletedCount) return fail(res, "বাতিল করা যাবে না");
+      res.json({ success: true });
+    }),
+  );
+
+  router.get(
+    "/directory",
+    auth,
+    wrap(async (req, res) => {
+      const all = await employees()
+        .find({ status: { $ne: "Inactive" } })
+        .sort({ name: 1 })
+        .toArray();
+      res.json({
+        items: all.map((e) => ({
+          _id: String(e._id),
+          name: e.name,
+          designation: e.designation,
+          department: e.department || "",
+          phone: e.phone || "",
+          email: e.email,
+          profileImage: e.profileImage || "",
+        })),
+      });
+    }),
+  );
+
+  router.get(
+    "/notifications",
+    auth,
+    wrap(async (req, res) => {
+      const items = await col("notifications")
+        .find({ employeeDbId: req.employeeDbId })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .toArray();
+      res.json({ items });
+    }),
+  );
+  router.post(
+    "/notifications/read",
+    auth,
+    wrap(async (req, res) => {
+      await col("notifications").updateMany(
+        { employeeDbId: req.employeeDbId, read: false },
+        { $set: { read: true } },
+      );
+      res.json({ success: true });
+    }),
+  );
+
+  // ---------------- DOCUMENTS (database এ রাখা হয়, public link নেই) ----------------
+  const docUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024 },
+    fileFilter: (req, file, cb) =>
+      cb(null, /^(application\/pdf|image\/(jpeg|png))$/.test(file.mimetype)),
+  }).single("file");
+
+  router.get(
+    "/documents",
+    auth,
+    wrap(async (req, res) => {
+      const docs = await col("documents")
+        .find({ employeeDbId: req.employeeDbId })
+        .sort({ createdAt: -1 })
+        .toArray();
+      res.json({ items: docs.map(({ data, ...d }) => d) });
+    }),
+  );
+  router.post("/documents", auth, (req, res) => {
+    docUpload(
+      req,
+      res,
+      wrap(async (request, response) => {
+        if (!req.file) return fail(res, "PDF, JPG বা PNG দিন (সর্বোচ্চ 2MB)");
+        await col("documents").insertOne({
+          employeeDbId: req.employeeDbId,
+          title: String(req.body?.title || req.file.originalname).slice(0, 120),
+          fileName: req.file.originalname.replace(/[^\w.\- ]/g, "_"),
+          mime: req.file.mimetype,
+          data: req.file.buffer,
+          createdAt: new Date(),
+        });
+        res.status(201).json({ success: true });
+      }).bind(null, req, res),
+    );
+  });
+  router.get(
+    "/documents/:id",
+    auth,
+    wrap(async (req, res) => {
+      const _id = oid(req.params.id);
+      const d =
+        _id &&
+        (await col("documents").findOne({
+          _id,
+          employeeDbId: req.employeeDbId,
+        }));
+      if (!d) return fail(res, "পাওয়া যায়নি", 404);
+      res.set("Content-Type", d.mime);
+      res.set("Content-Disposition", `attachment; filename="${d.fileName}"`);
+      res.send(Buffer.isBuffer(d.data) ? d.data : Buffer.from(d.data.buffer));
+    }),
+  );
+  router.delete(
+    "/documents/:id",
+    auth,
+    wrap(async (req, res) => {
+      const _id = oid(req.params.id);
+      if (_id)
+        await col("documents").deleteOne({
+          _id,
+          employeeDbId: req.employeeDbId,
+        });
+      res.json({ success: true });
+    }),
+  );
+
+  // ---------------- ADMIN ----------------
+  if (typeof adminAuth === "function") {
+    const admin = express.Router();
+    admin.use(adminAuth);
+
+    admin.get(
+      "/employees",
+      wrap(async (req, res) => {
+        const all = await employees().find({}).sort({ name: 1 }).toArray();
+        res.json({
+          items: all.map((e) => ({ _id: String(e._id), name: e.name })),
+        });
+      }),
+    );
+
+    admin.get(
+      "/leaves",
+      wrap(async (req, res) => {
+        res.json({
+          items: await col("leaves")
+            .find({})
+            .sort({ appliedAt: -1 })
+            .limit(200)
+            .toArray(),
+        });
+      }),
+    );
+    admin.put(
+      "/leaves/:id",
+      wrap(async (req, res) => {
+        const _id = oid(req.params.id);
+        const status = req.body?.status;
+        if (!_id || !["Approved", "Rejected", "Pending"].includes(status))
+          return fail(res, "সঠিক নয়");
+        const leave = await col("leaves").findOne({ _id });
+        if (!leave) return fail(res, "পাওয়া যায়নি", 404);
+        await col("leaves").updateOne(
+          { _id },
+          { $set: { status, updatedAt: new Date() } },
+        );
+        await notify(leave.employeeDbId, `আপনার ছুটির আবেদন: ${status}`);
+        res.json({ success: true });
+      }),
+    );
+
+    const applyCorrection = async (c) => {
+      const at = (t) => (t ? new Date(`${c.date}T${t}:00+06:00`) : null);
+      const to12 = (t) => {
+        if (!t) return "";
+        const [h, m] = t.split(":").map(Number);
+        return `${String(h % 12 || 12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
+      };
+      const [a, b] = [at(c.checkIn), at(c.checkOut)];
+      const set = {
+        checkIn: to12(c.checkIn),
+        checkOut: to12(c.checkOut),
+        checkInISO: a.toISOString(),
+        checkOutISO: b ? b.toISOString() : null,
+        status: c.checkIn > "09:30" ? "Late" : "Present",
+        workingHours: b && b > a ? Math.round((b - a) / 36000) / 100 : 0,
+        updatedAt: new Date(),
+      };
+      const coll = col("attendance");
+      const old = await coll.findOne({
+        employeeDbId: c.employeeDbId,
+        date: c.date,
+      });
+      if (old) await coll.updateOne({ _id: old._id }, { $set: set });
+      else
+        await coll.insertOne({
+          ...set,
+          employeeDbId: c.employeeDbId,
+          name: c.name,
+          date: c.date,
+          notes: "",
+          createdAt: new Date(),
+        });
+    };
+
+    admin.get(
+      "/x/:res",
+      wrap(async (req, res) => {
+        if (!resource(req, res)) return;
+        res.json({
+          items: await col(req.params.res)
+            .find({})
+            .sort({ createdAt: -1 })
+            .limit(300)
+            .toArray(),
+        });
+      }),
+    );
+
+    admin.post(
+      "/x/:res",
+      wrap(async (req, res) => {
+        const r = resource(req, res);
+        if (!r) return;
+        let data;
+        try {
+          data = clean(r.fields, req.body || {});
+        } catch (e) {
+          return fail(res, e.message);
+        }
+        if (r.personal) {
+          const _id = oid(req.body?.employeeDbId);
+          const target = _id && (await employees().findOne({ _id }));
+          if (!target) return fail(res, "Employee বাছাই করুন");
+          data.employeeDbId = String(target._id);
+          data.name = target.name;
+        }
+        await col(req.params.res).insertOne({ ...data, createdAt: new Date() });
+        if (r.notify)
+          await (r.personal
+            ? notify(data.employeeDbId, r.notify)
+            : notifyAll(r.notify));
+        res.status(201).json({ success: true });
+      }),
+    );
+
+    admin.put(
+      "/x/:res/:id",
+      wrap(async (req, res) => {
+        const r = resource(req, res);
+        if (!r) return;
+        const _id = oid(req.params.id);
+        const old = _id && (await col(req.params.res).findOne({ _id }));
+        if (!old) return fail(res, "পাওয়া যায়নি", 404);
+        let data;
+        try {
+          data = clean({ ...r.fields, ...r.adminFields }, req.body || {}, true);
+        } catch (e) {
+          return fail(res, e.message);
+        }
+        if (
+          req.params.res === "corrections" &&
+          data.status === "Approved" &&
+          old.status !== "Approved"
+        )
+          await applyCorrection({ ...old, ...data });
+        await col(req.params.res).updateOne(
+          { _id },
+          { $set: { ...data, updatedAt: new Date() } },
+        );
+        if (r.notify && r.personal) await notify(old.employeeDbId, r.notify);
+        res.json({ success: true });
+      }),
+    );
+
+    admin.delete(
+      "/x/:res/:id",
+      wrap(async (req, res) => {
+        if (!resource(req, res)) return;
+        const _id = oid(req.params.id);
+        if (_id) await col(req.params.res).deleteOne({ _id });
+        res.json({ success: true });
+      }),
+    );
+
+    router.use("/admin", admin);
+  }
   return router;
 };
