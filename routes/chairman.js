@@ -235,7 +235,7 @@ module.exports = function chairmanRoutes(getCollection, getDB) {
     res.json({ months });
   });
 
-  // ===== STUDENTS =====
+  // ===== STUDENTS ====
   router.get("/students", auth, async (req, res) => {
     try {
       const coll = getCollection ? getCollection("batch_students") : null;
