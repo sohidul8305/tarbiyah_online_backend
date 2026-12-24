@@ -88,7 +88,7 @@ function readSibling(name, key) {
   }
 }
 
-// ===== salary math (same as manager.js) ===s
+// ===== salary math (same as manager.js) =====
 const salaryGross = (s) =>
   Number(s?.basic || 0) +
   Number(s?.houseRent || 0) +
@@ -117,7 +117,7 @@ const payrollCalc = (p) => {
 module.exports = function chairmanRoutes(getCollection, getDB) {
   const router = express.Router();
 
-  // ===== AUTH ===
+  // ===== AUTH =====
   router.post("/auth/login", (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password)

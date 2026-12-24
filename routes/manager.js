@@ -1773,5 +1773,75 @@ module.exports = function managerRoutes(getCollection, getDB) {
     res.json({ ok: true });
   });
 
+  // ============ EMPLOYEE UPDATES ============
+  const EMP = {
+    attendance: [
+      "employee_attendance",
+      "date checkIn checkOut status workingHours",
+    ],
+    leaves: ["employee_leaves", "type fromDate toDate days reason status"],
+    corrections: [
+      "employee_corrections",
+      "date checkIn checkOut reason status",
+    ],
+    reports: ["employee_reports", "date work"],
+    requests: ["employee_requests", "kind amount reason status"],
+    messages: ["employee_messages", "subject body"],
+    tasks: ["employee_tasks", "title dueDate status"],
+    documents: ["employee_documents", "title fileName"],
+    profiles: [
+      "employees",
+      "employeeId designation department phone email address joinDate salary",
+    ],
+  };
+
+  router.get("/employee-activity", auth, async (req, res) => {
+    try {
+      const data = {};
+      for (const [type, [name, fields]] of Object.entries(EMP)) {
+        const keys = `name employeeDbId ${fields}`.split(" ");
+        const docs = await getCollection(name)
+          .find({}, { projection: Object.fromEntries(keys.map((k) => [k, 1])) })
+          .sort({ updatedAt: -1, createdAt: -1 })
+          .limit(200)
+          .toArray();
+        data[type] = { fields: fields.split(" "), items: docs };
+      }
+      res.json(data);
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  router.patch("/employee-activity/:type/:id", auth, async (req, res) => {
+    try {
+      const { type, id } = req.params;
+      const status = req.body?.status;
+      const _id = toObjectId(id);
+      if (
+        !["leaves", "requests"].includes(type) ||
+        !_id ||
+        !["Approved", "Rejected"].includes(status)
+      )
+        return res.status(400).json({ message: "সঠিক নয়" });
+      const coll = getCollection(EMP[type][0]);
+      const item = await coll.findOne({ _id });
+      if (!item) return res.status(404).json({ message: "পাওয়া যায়নি" });
+      await coll.updateOne(
+        { _id },
+        { $set: { status, updatedAt: new Date() } },
+      );
+      await getCollection("employee_notifications").insertOne({
+        employeeDbId: item.employeeDbId,
+        text: `আপনার আবেদন: ${status}`,
+        read: false,
+        createdAt: new Date(),
+      });
+      res.json({ success: true });
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   return router;
 };
