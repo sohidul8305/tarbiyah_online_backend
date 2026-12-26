@@ -482,7 +482,7 @@ module.exports = (getCollection, adminAuth) => {
           socketTimeout: 15000,
         });
         await mailer.sendMail({
-          from: `"Tarbiyah Online" <${SMTP_USER}>`,
+          from: `"Tarbiyah Online" <${process.env.SMTP_FROM || SMTP_USER}>`,
           to: email,
           subject: "পাসওয়ার্ড রিসেট কোড",
           text: `আপনার কোড: ${otp}\n\nকোডটি ${OTP_MINUTES} মিনিট পর্যন্ত চলবে। আপনি অনুরোধ না করলে এই ইমেইল উপেক্ষা করুন।`,
@@ -1128,7 +1128,7 @@ module.exports = (getCollection, adminAuth) => {
     }),
   );
 
-  // ---------------- ADMIN --------------
+  // ---------------- ADMIN ----------------
   if (typeof adminAuth === "function") {
     const admin = express.Router();
     admin.use(adminAuth);
