@@ -182,6 +182,7 @@ function idFilter(id) {
 
 module.exports = function managerRoutes(getCollection, getDB) {
   const router = express.Router();
+  require("./dutyRoutes")(router, auth, getCollection, toObjectId);
 
   // Server e notun file cholche kina check: browser e /api/manager/version khulun
   router.get("/version", (req, res) =>
