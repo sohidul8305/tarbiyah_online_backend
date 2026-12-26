@@ -554,6 +554,10 @@ module.exports = (getCollection, adminAuth) => {
       db: false,
       account: false,
       hash: false,
+      // শুধু আছে কি না দেখায়, মান দেখায় না
+      version: "smtp-check-1",
+      smtpUser: Boolean(process.env.SMTP_USER),
+      smtpPass: Boolean(process.env.SMTP_PASS),
     };
     try {
       const doc = await getCollection("employees").findOne({});
@@ -1124,7 +1128,7 @@ module.exports = (getCollection, adminAuth) => {
     }),
   );
 
-  // ---------------- ADMIN ----------------
+  // ---------------- ADMIN --------------
   if (typeof adminAuth === "function") {
     const admin = express.Router();
     admin.use(adminAuth);
