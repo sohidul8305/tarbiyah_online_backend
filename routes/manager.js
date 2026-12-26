@@ -1842,6 +1842,107 @@ module.exports = function managerRoutes(getCollection, getDB) {
       res.status(500).json({ message: e.message });
     }
   });
+  // ============ DUTY BOARD ==========
+  const bdNow = () => new Date(Date.now() + 6 * 3600000);
+  const safe = (fn) => (req, res) =>
+    fn(req, res).catch((e) => res.status(500).json({ message: e.message }));
+
+  router.get(
+    "/duty-board",
+    auth,
+    safe(async (req, res) => {
+      const date = bdNow().toISOString().slice(0, 10);
+      const [emps, shifts, att] = await Promise.all([
+        getCollection("employees")
+          .find({ status: { $ne: "Inactive" } })
+          .sort({ name: 1 })
+          .toArray(),
+        getCollection("employee_schedules").find({}).toArray(),
+        getCollection("employee_attendance").find({ date }).toArray(),
+      ]);
+      res.json({
+        employees: emps.map((e) => ({
+          _id: String(e._id),
+          name: e.name,
+          role: e.department || e.designation || "",
+        })),
+        shifts,
+        attendance: att.filter((a) => a.checkIn).map((a) => a.employeeDbId),
+      });
+    }),
+  );
+
+  router.post(
+    "/duty-board/shift",
+    auth,
+    safe(async (req, res) => {
+      const { employeeDbId, day, time, endTime } = req.body || {};
+      const ok = /^([01]\d|2[0-3]):[0-5]\d$/;
+      const _id = toObjectId(employeeDbId);
+      const emp = _id && (await getCollection("employees").findOne({ _id }));
+      if (
+        !emp ||
+        !ok.test(time) ||
+        !ok.test(endTime) ||
+        !["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"].includes(day)
+      )
+        return res.status(400).json({ message: "সঠিক তথ্য দিন" });
+      await getCollection("employee_schedules").insertOne({
+        employeeDbId: String(_id),
+        name: emp.name,
+        day,
+        time,
+        endTime,
+        className: "Duty",
+        createdAt: new Date(),
+      });
+      res.json({ success: true });
+    }),
+  );
+
+  router.delete(
+    "/duty-board/shift/:id",
+    auth,
+    safe(async (req, res) => {
+      const _id = toObjectId(req.params.id);
+      if (_id) await getCollection("employee_schedules").deleteOne({ _id });
+      res.json({ success: true });
+    }),
+  );
+
+  router.post(
+    "/duty-board/attendance",
+    auth,
+    safe(async (req, res) => {
+      const employeeDbId = String(req.body?.employeeDbId || "");
+      const _id = toObjectId(employeeDbId);
+      const emp = _id && (await getCollection("employees").findOne({ _id }));
+      if (!emp) return res.status(400).json({ message: "স্টাফ পাওয়া যায়নি" });
+      const bd = bdNow();
+      const h = bd.getUTCHours();
+      const checkIn = `${String(h % 12 || 12).padStart(2, "0")}:${String(bd.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+      const date = bd.toISOString().slice(0, 10);
+      await getCollection("employee_attendance").updateOne(
+        { employeeDbId, date },
+        {
+          $setOnInsert: {
+            employeeDbId,
+            date,
+            name: emp.name,
+            checkIn,
+            checkInISO: new Date().toISOString(),
+            checkOut: "",
+            status: "Present",
+            workingHours: 0,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        },
+        { upsert: true },
+      );
+      res.json({ success: true });
+    }),
+  );
 
   return router;
 };
