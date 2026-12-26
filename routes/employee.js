@@ -891,7 +891,7 @@ module.exports = (getCollection, adminAuth) => {
     }
   });
 
-  // ================== EXTRA FEATURES ==================
+  // ================== EXTRA FEATURES ================
   const col = (name) => getCollection(`employee_${name}`);
   const employees = () => getCollection("employees");
 
