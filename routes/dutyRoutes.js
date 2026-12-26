@@ -10,6 +10,19 @@ module.exports = (router, auth, getCollection, toObjectId) => {
       res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
     });
   const bdNow = () => new Date(Date.now() + 6 * 3600000);
+  // "14:05" বা "02:05 PM" — দুই ফরম্যাটই "14:05" বানায়, ভুল হলে ""
+  const to24 = (v) => {
+    const s = String(v || "").trim();
+    if (TIME.test(s)) return s;
+    const m = s.match(/^(0?[1-9]|1[0-2]):([0-5]\d)\s*(AM|PM)$/i);
+    if (!m) return "";
+    const h = (Number(m[1]) % 12) + (m[3].toUpperCase() === "PM" ? 12 : 0);
+    return `${String(h).padStart(2, "0")}:${m[2]}`;
+  };
+  // employeeDbId string বা ObjectId যেভাবেই সেভ থাকুক
+  const byEmployee = (id) => ({
+    $in: [String(id), toObjectId(String(id))].filter(Boolean),
+  });
   const to12 = (t) => {
     if (!t) return "";
     const [h, m] = t.split(":").map(Number);
@@ -54,8 +67,14 @@ module.exports = (router, auth, getCollection, toObjectId) => {
           role: e.department || e.designation || "",
           dutyTitle: e.dutyTitle || "",
         })),
-        shifts,
-        attendance,
+        shifts: shifts.map((s) => ({
+          ...s,
+          employeeDbId: String(s.employeeDbId),
+        })),
+        attendance: attendance.map((a) => ({
+          ...a,
+          employeeDbId: String(a.employeeDbId),
+        })),
       });
     }),
   );
@@ -71,6 +90,7 @@ module.exports = (router, auth, getCollection, toObjectId) => {
         Array.isArray(shifts) &&
         shifts.every(
           (s) =>
+            s &&
             DAYS.includes(s.day) &&
             TIME.test(s.time) &&
             TIME.test(s.endTime) &&
@@ -84,12 +104,21 @@ module.exports = (router, auth, getCollection, toObjectId) => {
       const coll = col("employee_schedules");
       const employeeDbId = String(emp._id);
       const old = await coll
-        .find({ employeeDbId, endTime: { $exists: true } })
+        .find({
+          employeeDbId: byEmployee(employeeDbId),
+          endTime: { $exists: true },
+        })
         .toArray();
+      // অপরিবর্তিত শিফট রেখে দিই, যাতে className ইত্যাদি না হারায়
+      const key = (s) => `${s.day}|${s.time}|${s.endTime}`;
+      const wanted = new Map(shifts.map((s) => [key(s), s]));
+      const remove = old
+        .filter((s) => !wanted.delete(key(s)))
+        .map((s) => s._id);
       // আগে নতুন শিফট রাখি, তারপর পুরনোগুলো মুছি, যাতে error হলে তথ্য না হারায়
-      if (shifts.length)
+      if (wanted.size)
         await coll.insertMany(
-          shifts.map(({ day, time, endTime }) => ({
+          [...wanted.values()].map(({ day, time, endTime }) => ({
             employeeDbId,
             name: emp.name,
             day,
@@ -99,8 +128,7 @@ module.exports = (router, auth, getCollection, toObjectId) => {
             createdAt: new Date(),
           })),
         );
-      if (old.length)
-        await coll.deleteMany({ _id: { $in: old.map((s) => s._id) } });
+      if (remove.length) await coll.deleteMany({ _id: { $in: remove } });
       await col("employees").updateOne(
         { _id: emp._id },
         { $set: { dutyTitle: String(dutyTitle).trim().slice(0, 200) } },
@@ -177,18 +205,42 @@ module.exports = (router, auth, getCollection, toObjectId) => {
         return res.status(400).json({ message: "সঠিক নয়" });
       const c = await col("employee_corrections").findOne({ _id });
       if (!c) return res.status(404).json({ message: "পাওয়া যায়নি" });
+      if (c.status && c.status !== "Pending")
+        return res
+          .status(400)
+          .json({ message: "আগেই সিদ্ধান্ত নেওয়া হয়েছে" });
       if (status === "Approved") {
-        await col("employee_attendance").updateOne(
-          { employeeDbId: c.employeeDbId, date: c.date },
-          {
-            $set: {
-              ...times(c.date, c.checkIn, c.checkOut),
-              status: c.checkIn > "09:30" ? "Late" : "Present",
+        const att = col("employee_attendance");
+        const filter = {
+          employeeDbId: byEmployee(c.employeeDbId),
+          date: c.date,
+        };
+        const rec = await att.findOne(filter);
+        // সংশোধনে যে সময় খালি, সেটার আগের মান থাকবে
+        const checkIn = to24(c.checkIn) || to24(rec?.checkIn);
+        const checkOut = to24(c.checkOut) || to24(rec?.checkOut);
+        if (
+          !/^\d{4}-\d{2}-\d{2}$/.test(c.date) ||
+          !checkIn ||
+          (checkOut && checkOut <= checkIn)
+        )
+          return res
+            .status(400)
+            .json({ message: "সংশোধনের তারিখ বা সময় সঠিক নয়" });
+        const set = {
+          ...times(c.date, checkIn, checkOut),
+          status: checkIn > "09:30" ? "Late" : "Present",
+        };
+        if (rec) await att.updateOne({ _id: rec._id }, { $set: set });
+        else
+          await att.updateOne(
+            { employeeDbId: String(c.employeeDbId), date: c.date },
+            {
+              $set: set,
+              $setOnInsert: { name: c.name, notes: "", createdAt: new Date() },
             },
-            $setOnInsert: { name: c.name, notes: "", createdAt: new Date() },
-          },
-          { upsert: true },
-        );
+            { upsert: true },
+          );
       }
       await col("employee_corrections").updateOne(
         { _id },
