@@ -149,6 +149,10 @@ function clean(fields, body, partial) {
 
 module.exports = (getCollection, adminAuth) => {
   const router = express.Router();
+  const missing = ["EMPLOYEE_JWT_SECRET", "SMTP_USER", "SMTP_PASS"].filter(
+    (k) => !process.env[k],
+  );
+  if (missing.length) console.warn("⚠️ .env এ নেই:", missing.join(", "));
   const secret = () => process.env.EMPLOYEE_JWT_SECRET;
 
   // true = employee নিজেই ID, designation, department, join date, salary বদলাতে পারবে
@@ -473,6 +477,9 @@ module.exports = (getCollection, adminAuth) => {
           port: Number(process.env.SMTP_PORT) || 465,
           secure: (Number(process.env.SMTP_PORT) || 465) === 465,
           auth: { user: SMTP_USER, pass: SMTP_PASS },
+          connectionTimeout: 10000,
+          greetingTimeout: 10000,
+          socketTimeout: 15000,
         });
         await mailer.sendMail({
           from: `"Tarbiyah Online" <${SMTP_USER}>`,
@@ -481,7 +488,12 @@ module.exports = (getCollection, adminAuth) => {
           text: `আপনার কোড: ${otp}\n\nকোডটি ${OTP_MINUTES} মিনিট পর্যন্ত চলবে। আপনি অনুরোধ না করলে এই ইমেইল উপেক্ষা করুন।`,
         });
       } catch (mailErr) {
-        console.error("Reset mail error:", mailErr.message);
+        console.error("Reset mail error:", mailErr.code, mailErr.message);
+        // ইমেইল যায়নি, তাই এই চেষ্টা limit এ গোনা হবে না
+        await coll.updateOne(
+          { _id: employee._id },
+          { $set: { resetSends: sends } },
+        );
       }
       res.json(reply);
     } catch (err) {
@@ -563,7 +575,7 @@ module.exports = (getCollection, adminAuth) => {
       const password = String(req.body?.password || "");
       const employee = await getCollection("employees").findOne({ email });
       if (
-        !employee ||
+        !employee?.passwordHash ||
         !(await bcrypt.compare(password, employee.passwordHash))
       ) {
         return res.status(401).json({ message: "ইমেইল বা পাসওয়ার্ড ঠিক নেই" });

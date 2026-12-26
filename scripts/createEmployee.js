@@ -1,5 +1,5 @@
 // ব্যবহার (backend ফোল্ডার থেকে):
-// node scripts/createEmployee.js "নাম" email@example.com "পাসওয়ার্ড" "পদ"
+// node scripts/createEmployee.js "নাম" email@example.com "পাসওয়ার্ড"
 require("dotenv").config({
   path: require("path").join(__dirname, "..", ".env"),
 });
