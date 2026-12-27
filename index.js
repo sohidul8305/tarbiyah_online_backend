@@ -10092,7 +10092,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/assignments", assignmentRoutes);
 app.use("/api/quizzes", quizRoutes);
 app.use("/api/lessons", lessonRoutes);
-app.use("/api/teacher", teacherRoutes);
+app.use("/api/teacher-auth", require("./routes/teacherAuth"));
 app.use("/api/student", studentRoutes);
 app.use("/api/admin", adminRoutes);
 
