@@ -216,7 +216,7 @@ module.exports = (router, auth, getCollection, toObjectId) => {
           date: c.date,
         };
         const rec = await att.findOne(filter);
-        // সংশোধনে যে সময় খালি, সেটার আগের মান থাকবে
+        // সংশোধনে যে সময় খালি সেটার আগের মান থাকবে
         const checkIn = to24(c.checkIn) || to24(rec?.checkIn);
         const checkOut = to24(c.checkOut) || to24(rec?.checkOut);
         if (
