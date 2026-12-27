@@ -3394,6 +3394,10 @@ const { connectDB, getDB, getCollection, closeDB } = require("./config/db");
 app.use("/api/manager", managerRoutes(getCollection));
 app.use("/api/chairman", chairmanRoutes(getCollection, getDB));
 app.use("/api/employee", employeeRoutes(getCollection)); // 👈 এখানে বসান
+app.use(
+  "/api/admin-attendance",
+  require("./routes/adminAttendance")(getCollection),
+);
 
 // ═══════════════════════════════════════════════════════
 // ✅ PATCH — Update Student Info (Admin)

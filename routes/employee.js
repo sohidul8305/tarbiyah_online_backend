@@ -467,9 +467,37 @@ module.exports = (getCollection, adminAuth) => {
       if (!EMAIL_RE.test(email))
         return res.status(400).json({ message: "ইমেইল সঠিক নয়" });
 
-      const { SMTP_USER, SMTP_PASS } = process.env;
+      const { SMTP_USER } = process.env;
+      // Gmail App Password space সহ কপি হলেও যেন চলে
+      const isGmail =
+        (process.env.SMTP_HOST || "smtp.gmail.com") === "smtp.gmail.com";
+      const SMTP_PASS = isGmail
+        ? (process.env.SMTP_PASS || "").replace(/\s/g, "")
+        : process.env.SMTP_PASS;
       if (!SMTP_USER || !SMTP_PASS)
         return res.status(503).json({ message: "ইমেইল সার্ভিস সেট করা নেই" });
+
+      const port = Number(process.env.SMTP_PORT) || 465;
+      const mailer = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || "smtp.gmail.com",
+        port,
+        secure: port === 465,
+        auth: { user: SMTP_USER, pass: SMTP_PASS },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+      });
+      // অ্যাকাউন্ট খোঁজার আগেই SMTP যাচাই, যাতে সমস্যা ধরা পড়ে
+      // কিন্তু কোন ইমেইলের অ্যাকাউন্ট আছে তা ফাঁস না হয়
+      try {
+        await mailer.verify();
+      } catch (e) {
+        console.error("SMTP verify error:", e.code, e.message);
+        return res.status(502).json({
+          message: "ইমেইল পাঠানো যাচ্ছে না",
+          code: e.code || "SMTP_ERROR",
+        });
+      }
 
       // ইমেইল থাকুক বা না থাকুক, একই উত্তর
       const reply = {
@@ -502,15 +530,6 @@ module.exports = (getCollection, adminAuth) => {
       );
 
       try {
-        const mailer = nodemailer.createTransport({
-          host: process.env.SMTP_HOST || "smtp.gmail.com",
-          port: Number(process.env.SMTP_PORT) || 465,
-          secure: (Number(process.env.SMTP_PORT) || 465) === 465,
-          auth: { user: SMTP_USER, pass: SMTP_PASS },
-          connectionTimeout: 10000,
-          greetingTimeout: 10000,
-          socketTimeout: 15000,
-        });
         await mailer.sendMail({
           from: `"Tarbiyah Online" <${process.env.SMTP_FROM || SMTP_USER}>`,
           to: email,
