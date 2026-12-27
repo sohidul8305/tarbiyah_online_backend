@@ -189,7 +189,7 @@ module.exports = function managerRoutes(getCollection, getDB) {
     res.json({ version: "chairman-access-1" }),
   );
 
-  // ============ AUTH ============
+  // ============ AUTH ===========
   router.post("/auth/login", (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password)
