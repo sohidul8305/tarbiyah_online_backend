@@ -48,7 +48,10 @@ const NOTIFICATIONS_FILE = path.join(__dirname, "notifications.json");
 
 // ---------- MANAGER: ডিলিট ----------
 
-// =============================================
+// ---------- 2) MANAGER GET LIST ----------
+// ম্যানেজার ড্যাশবোর্ড সব contact দেখবে
+
+// ============================================
 // ✅ PDF FILES SERVING (সঠিক জায়গা)
 // ========================================
 
@@ -15062,7 +15065,7 @@ process.on("SIGTERM", async () => {
 });
 
 // ✅ GRACEFUL SHUTDO
-// ==========================================
+// =========================================
 process.on("SIGINT", async () => {
   console.log("\n🔄 Shutting down gracefully...");
   await closeDB();
