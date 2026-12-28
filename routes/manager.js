@@ -1778,7 +1778,7 @@ module.exports = function managerRoutes(getCollection, getDB) {
   const EMP = {
     attendance: [
       "employee_attendance",
-      "date checkIn checkOut status workingHours",
+      "date checkIn checkOut status workingHours note markedBy",
     ],
     leaves: ["employee_leaves", "type fromDate toDate days reason status"],
     corrections: [
@@ -1942,6 +1942,107 @@ module.exports = function managerRoutes(getCollection, getDB) {
         { upsert: true },
       );
       res.json({ success: true });
+    }),
+  );
+
+  // ============ TEACHER ATTENDANCE (টিচার নিজে হাজিরা দেয়) ============
+  // employee_attendance এ সেভ হয়, তাই Employee Updates এ দেখা যায়
+  const teacherAuth = (req, res, next) => {
+    try {
+      const token = (req.headers.authorization || "").replace(/^Bearer /, "");
+      const user = require("jsonwebtoken").verify(
+        token,
+        process.env.JWT_SECRET,
+      );
+      if (user.role !== "teacher" || !user.email) throw new Error("role");
+      req.teacher = user;
+      next();
+    } catch {
+      res.status(401).json({ message: "আবার লগইন করুন" });
+    }
+  };
+  const to12 = (t) => {
+    const [h, m] = t.split(":").map(Number);
+    return `${String(h % 12 || 12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  };
+  // email না দিলে নিজের হাজিরা
+  const targetEmail = (req, email) =>
+    String(email || req.teacher.email)
+      .toLowerCase()
+      .trim();
+  const teacherDay = (email, date) => ({
+    employeeDbId: `teacher:${email}`,
+    date,
+  });
+
+  router.get(
+    "/teacher-attendance",
+    teacherAuth,
+    safe(async (req, res) => {
+      const date = String(req.query.date || bdNow().toISOString().slice(0, 10));
+      const record = await getCollection("employee_attendance").findOne(
+        teacherDay(targetEmail(req, req.query.email), date),
+      );
+      res.json({ record });
+    }),
+  );
+
+  router.post(
+    "/teacher-attendance",
+    teacherAuth,
+    safe(async (req, res) => {
+      const { status, date, checkIn, checkOut, note } = req.body || {};
+      const timeOk = /^([01]\d|2[0-3]):[0-5]\d$/;
+      const fail = (message) => res.status(400).json({ message });
+      if (!["Present", "Late", "Absent", "Leave"].includes(status))
+        return fail("অবস্থা নির্বাচন করুন");
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        date > bdNow().toISOString().slice(0, 10)
+      )
+        return fail("সঠিক তারিখ দিন (ভবিষ্যতের তারিখ নয়)");
+      const needsTime = status === "Present" || status === "Late";
+      const inT = needsTime ? String(checkIn || "") : "";
+      const outT = needsTime ? String(checkOut || "") : "";
+      if (needsTime && !timeOk.test(inT)) return fail("Check-in সময় দিন");
+      if (outT && (!timeOk.test(outT) || outT <= inT))
+        return fail("Check-out অবশ্যই Check-in এর পরে হতে হবে");
+      const mins = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+
+      const email = targetEmail(req, req.body.email);
+      const profile = readTeachersFile().profiles.find(
+        (p) =>
+          String(p.email || "")
+            .toLowerCase()
+            .trim() === email,
+      );
+      if (!profile && email !== targetEmail(req))
+        return res.status(404).json({ message: "প্রোফাইল পাওয়া যায়নি" });
+      const key = teacherDay(email, date);
+      const coll = getCollection("employee_attendance");
+      // একই তারিখে আবার দিলে আগের রেকর্ড আপডেট হয়
+      await coll.updateOne(
+        key,
+        {
+          $set: {
+            name: `${profile?.name || email} (Teacher)`,
+            markedBy: req.teacher.email,
+            status,
+            checkIn: inT && to12(inT),
+            checkOut: outT && to12(outT),
+            workingHours: outT
+              ? Math.round(((mins(outT) - mins(inT)) / 60) * 100) / 100
+              : 0,
+            note: String(note || "")
+              .trim()
+              .slice(0, 500),
+            updatedAt: new Date(),
+          },
+          $setOnInsert: { ...key, createdAt: new Date() },
+        },
+        { upsert: true },
+      );
+      res.json({ record: await coll.findOne(key) });
     }),
   );
 
