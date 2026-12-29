@@ -2091,7 +2091,7 @@ module.exports = function managerRoutes(getCollection, getDB) {
         return res.status(404).json({ message: "প্রোফাইল পাওয়া যায়নি" });
       const key = teacherDay(email, date);
       const coll = getCollection("employee_attendance");
-      // একই তারিখে আবার দিলে আগের রেকর্ড আপডেট হয়
+      // একই তারিখে আবার দিলে আগের রেকর্ড আপডেট
       await coll.updateOne(
         key,
         {
