@@ -20,7 +20,7 @@ const managerRoutes = require("./routes/manager"); // ← এখন env রে�
 const chairmanRoutes = require("./routes/chairman"); // ← এখন env রেডি, ঠিক আছে
 const employeeRoutes = require("./routes/employee"); // ✅ শুধু require, app.use না
 
-// index.js এর যেখানে বাকি routes mount করা আছে:
+// index.js এর যেখানে বাকি routes mount করা আছ
 // index.js এ dotenv.config() এর ঠিক পরে
 console.log("MANAGER_EMAIL =", process.env.MANAGER_EMAIL);
 console.log(
