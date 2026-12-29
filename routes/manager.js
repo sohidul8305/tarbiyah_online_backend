@@ -357,6 +357,77 @@ module.exports = function managerRoutes(getCollection, getDB) {
     }
   });
 
+  // ---------- MANAGER: reply (email পাঠানো / WhatsApp log) ----------
+  router.post("/appointments/:id/reply", auth, async (req, res) => {
+    try {
+      const message = String(req.body?.message || "")
+        .trim()
+        .slice(0, 3000);
+      const channel = req.body?.channel;
+      if (!message) return res.status(400).json({ message: "Reply লিখুন" });
+      if (!["email", "gmail", "whatsapp"].includes(channel))
+        return res.status(400).json({ message: "Invalid channel" });
+
+      const find = (data) =>
+        (data.appointments || []).find((a) => a._id === req.params.id);
+      const appt = find(readAppointments());
+      if (!appt) return res.status(404).json({ message: "Not found" });
+
+      if (channel === "email") {
+        const to = String(appt.email || "").trim();
+        if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to))
+          return res.status(400).json({ message: "এই ইমেইল ঠিকানা সঠিক নয়" });
+
+        const { SMTP_USER } = process.env;
+        const host = process.env.SMTP_HOST || "smtp.gmail.com";
+        let pass = process.env.SMTP_PASS || "";
+        if (host === "smtp.gmail.com") pass = pass.replace(/\s/g, "");
+        if (!SMTP_USER || !pass)
+          return res
+            .status(503)
+            .json({ message: ".env-এ SMTP_USER / SMTP_PASS সেট করা নেই" });
+
+        const port = Number(process.env.SMTP_PORT) || 465;
+        const mailer = require("nodemailer").createTransport({
+          host,
+          port,
+          secure: port === 465,
+          auth: { user: SMTP_USER, pass },
+          connectionTimeout: 10000,
+          greetingTimeout: 10000,
+          socketTimeout: 15000,
+        });
+        try {
+          await mailer.sendMail({
+            from: `"Tarbiyah Online" <${process.env.SMTP_FROM || SMTP_USER}>`,
+            to,
+            subject: `Re: ${appt.subject || appt.service || "আপনার অ্যাপয়েন্টমেন্ট"}`,
+            text: message,
+          });
+        } catch (e) {
+          console.error("Appointment reply mail error:", e.code, e.message);
+          return res.status(502).json({ message: "ইমেইল পাঠানো যায়নি" });
+        }
+      }
+
+      // মেইল পাঠানোর পর ফাইল আবার পড়ি, যাতে এর মধ্যে আসা ডাটা মুছে না যায়
+      const data = readAppointments();
+      const item = find(data);
+      if (!item) return res.status(404).json({ message: "Not found" });
+      item.replies = [
+        ...(item.replies || []),
+        { channel, message, sentAt: now(), by: req.user.email },
+      ];
+      if (item.status === "new") item.status = "contacted";
+      item.updatedAt = now();
+      writeAppointments(data);
+      res.json({ appointment: item });
+    } catch (err) {
+      console.error("Appointment reply error:", err.message);
+      res.status(500).json({ message: "সার্ভারে সমস্যা হয়েছে" });
+    }
+  });
+
   // ---------- MANAGER: ডিলিট ----------
   router.delete("/appointments/:id", auth, (req, res) => {
     try {
