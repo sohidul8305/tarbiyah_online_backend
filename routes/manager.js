@@ -1631,6 +1631,115 @@ module.exports = function managerRoutes(getCollection, getDB) {
   });
 
   // ============ HRM: APPLICANTS ============
+  // CV ফোল্ডার public/static করবেন না; শুধু লগইন করা ম্যানেজার ডাউনলোড করতে পারবে
+  const multer = require("multer");
+  const CV_DIR = path.join(__dirname, "..", "private_cvs");
+  fs.mkdirSync(CV_DIR, { recursive: true });
+
+  const cvUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: 5 * 1024 * 1024,
+      files: 1,
+      fields: 10,
+      fieldSize: 2000,
+    },
+  }).single("cv");
+
+  // ফাইলের ভেতরের শুরুটা দেখে আসল PDF/DOC/DOCX কিনা যাচাই
+  const CV_SIGNATURES = {
+    ".pdf": "25504446",
+    ".doc": "d0cf11e0",
+    ".docx": "504b0304",
+  };
+
+  // একই IP থেকে ঘণ্টায় সর্বোচ্চ ১০টি আবেদন
+  const applyHits = new Map();
+  const applyLimit = (req, res, next) => {
+    const ip = String(req.headers["x-forwarded-for"] || req.ip || "")
+      .split(",")[0]
+      .trim();
+    const recent = (applyHits.get(ip) || []).filter(
+      (t) => Date.now() - t < 60 * 60 * 1000,
+    );
+    if (recent.length >= 10)
+      return res.status(429).json({ message: "Too many applications" });
+    applyHits.set(ip, [...recent, Date.now()]);
+    next();
+  };
+
+  // ---------- PUBLIC: ওয়েবসাইট থেকে আবেদন ----------
+  router.post("/apply", applyLimit, (req, res) => {
+    cvUpload(req, res, (uploadError) => {
+      try {
+        if (uploadError)
+          return res.status(400).json({ message: uploadError.message });
+
+        const clean = (v, max) =>
+          String(v || "")
+            .trim()
+            .slice(0, max);
+        const b = req.body || {};
+        const name = clean(b.name, 100);
+        const phone = clean(b.phone, 30);
+        if (!name || !phone || !req.file)
+          return res
+            .status(400)
+            .json({ message: "Name, phone and CV required" });
+
+        // multer নাম latin1 হিসেবে দেয়, বাংলা নাম ঠিক রাখতে utf8 করা
+        const original = Buffer.from(req.file.originalname, "latin1")
+          .toString("utf8")
+          .slice(-150);
+        const ext = path.extname(original).toLowerCase();
+        const signature = req.file.buffer.subarray(0, 4).toString("hex");
+        if (!CV_SIGNATURES[ext] || CV_SIGNATURES[ext] !== signature)
+          return res.status(400).json({ message: "Only PDF, DOC or DOCX" });
+
+        const cvFile = `${crypto.randomUUID()}${ext}`;
+        fs.writeFileSync(path.join(CV_DIR, cvFile), req.file.buffer);
+
+        const db = applicantsDb.read();
+        if (!db.items) db.items = [];
+        db.items.unshift({
+          _id: uid("app"),
+          jobId: clean(b.jobId, 60) || "general",
+          jobTitle: clean(b.jobTitle, 200) || "General Application",
+          name,
+          email: clean(b.email, 150),
+          phone,
+          resumeUrl: "",
+          cvFile,
+          cvName: original,
+          source: "website",
+          coverLetter: "",
+          stage: "Applied",
+          status: "Active",
+          interviewDate: "",
+          notes: "",
+          createdAt: now(),
+          updatedAt: now(),
+        });
+        applicantsDb.write(db);
+        res.status(201).json({ ok: true });
+      } catch (e) {
+        console.error("apply error:", e);
+        res.status(500).json({ message: "Could not save application" });
+      }
+    });
+  });
+
+  router.get("/applicants/:id/cv", auth, (req, res) => {
+    const item = (applicantsDb.read().items || []).find(
+      (a) => a._id === req.params.id,
+    );
+    if (!item?.cvFile) return res.status(404).json({ message: "CV not found" });
+    const file = path.join(CV_DIR, path.basename(item.cvFile));
+    if (!fs.existsSync(file))
+      return res.status(404).json({ message: "CV file missing" });
+    res.download(file, item.cvName || item.cvFile);
+  });
+
   router.get("/applicants", auth, (req, res) => {
     const db = applicantsDb.read();
     let items = db.items || [];
@@ -1686,11 +1795,15 @@ module.exports = function managerRoutes(getCollection, getDB) {
   });
   router.delete("/applicants/:id", auth, (req, res) => {
     const db = applicantsDb.read();
-    const before = (db.items || []).length;
-    db.items = (db.items || []).filter((a) => a._id !== req.params.id);
-    if (db.items.length === before)
-      return res.status(404).json({ message: "Not found" });
+    const removed = (db.items || []).find((a) => a._id === req.params.id);
+    if (!removed) return res.status(404).json({ message: "Not found" });
+    db.items = db.items.filter((a) => a._id !== req.params.id);
     applicantsDb.write(db);
+    // আবেদন মুছলে CV ফাইলও মুছে যাবে
+    if (removed.cvFile)
+      fs.rmSync(path.join(CV_DIR, path.basename(removed.cvFile)), {
+        force: true,
+      });
     res.json({ ok: true });
   });
 
