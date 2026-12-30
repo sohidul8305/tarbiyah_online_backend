@@ -2129,7 +2129,7 @@ module.exports = function managerRoutes(getCollection, getDB) {
     }),
   );
 
-  // ============ TEACHER ATTENDANCE (টিচার নিজে হাজিরা দেয়) =========
+  // ============ TEACHER ATTENDANCE (টিচার নিজে হাজিরা দেয়) ========
   // employee_attendance এ সেভ হয়, তাই Employee Updates এ দেখা যায়
   const teacherAuth = (req, res, next) => {
     try {
