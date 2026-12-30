@@ -266,7 +266,7 @@ exports.getHomework = async (req, res) => {
   }
 };
 
-// ===================== ADD HOMEWORK =====================
+// ===================== ADD HOMEWORK ====================
 exports.addHomework = async (req, res) => {
   try {
     const { title, class: className, dueDate, description, total } = req.body;
