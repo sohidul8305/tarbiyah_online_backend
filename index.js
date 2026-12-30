@@ -15020,7 +15020,7 @@ const startServer = async () => {
   }
 };
 // ✅ DEBUG  (server start এর সময় দেখ)
-console.log("════════════════════════════════════════");
+console.log("═══════════════════════════════════════");
 console.log("🔑 ENV Load Check:");
 console.log("   __dirname:", __dirname);
 console.log("   .env exists:", fs.existsSync(path.join(__dirname, ".env")));
